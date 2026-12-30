@@ -1,5 +1,6 @@
 use crate::models::{Role, Session};
 use crate::theme;
+use crate::widgets::pop;
 use eframe::egui::{self, Align2, FontId, RichText, Sense, Vec2};
 
 #[derive(Default)]
@@ -7,6 +8,7 @@ pub struct LoginForm {
     username: String,
     password: String,
     pub error: Option<String>,
+    muncul: Option<f64>,
 }
 
 /// TODO: ganti isi fungsi ini dengan pemanggilan API login.
@@ -23,59 +25,71 @@ fn authenticate(username: &str, password: &str) -> Result<Session, String> {
     Ok(session)
 }
 
-/// Layar login. Mengembalikan Some(session) jika pengguna berhasil masuk.
 pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm) -> Option<Session> {
     let mut result = None;
+    let now = ui.input(|i| i.time);
+    let umur = Some((now - *form.muncul.get_or_insert(now)) as f32).filter(|u| *u < 1.2);
     let frame = egui::Frame::new().fill(theme::bg());
     egui::CentralPanel::default().frame(frame).show(ui, |ui| {
         theme::draw_dot_grid(ui.painter(), ui.max_rect());
         ui.add_space((ui.available_height() * 0.5 - 210.0).max(16.0));
         ui.vertical_centered(|ui| {
             ui.set_max_width(340.0);
-            // Maskot yang mengambang naik turun
-            let t = ui.input(|i| i.time) as f32;
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(80.0, 80.0), Sense::hover());
-            let badge = egui::Rect::from_center_size(
-                rect.center() + Vec2::new(0.0, (t * 2.5).sin() * 5.0),
-                Vec2::splat(60.0),
-            );
-            ui.painter().rect_filled(badge, 16, theme::text());
-            ui.painter().text(badge.center(), Align2::CENTER_CENTER, "KP",
-                FontId::proportional(24.0), theme::bg());
-            ui.ctx().request_repaint();
-
-            ui.label(RichText::new("Halo! Masuk dulu yuk").size(22.0).strong());
-            ui.label(RichText::new("Akun online.mis.pens.ac.id").size(12.0).color(theme::muted()));
+            pop(ui, 0, umur, |ui| {
+                let t = ui.input(|i| i.time) as f32;
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(80.0, 80.0), Sense::hover());
+                let badge = egui::Rect::from_center_size(
+                    rect.center() + Vec2::new(0.0, (t * 2.5).sin() * 5.0),
+                    Vec2::splat(60.0),
+                );
+                ui.painter().rect_filled(badge, 16, theme::text());
+                ui.painter().text(badge.center(), Align2::CENTER_CENTER, "KP",
+                    FontId::proportional(24.0), theme::bg());
+                ui.ctx().request_repaint();
+            });
+            pop(ui, 1, umur, |ui| {
+                ui.label(RichText::new("Halo! Masuk dulu yuk").size(22.0).strong());
+                ui.label(RichText::new("Akun online.mis.pens.ac.id").size(12.0).color(theme::muted()));
+            });
             ui.add_space(8.0);
-            ui.add(egui::TextEdit::singleline(&mut form.username)
-                .hint_text("Email / NetID")
-                .desired_width(f32::INFINITY)
-                .margin(egui::Margin::symmetric(10, 8)));
-            ui.add(egui::TextEdit::singleline(&mut form.password)
-                .password(true)
-                .hint_text("Password")
-                .desired_width(f32::INFINITY)
-                .margin(egui::Margin::symmetric(10, 8)));
-
+            pop(ui, 2, umur, |ui| {
+                ui.add(egui::TextEdit::singleline(&mut form.username)
+                    .hint_text("Email / NetID")
+                    .desired_width(f32::INFINITY)
+                    .margin(egui::Margin::symmetric(10, 8)));
+            });
+            pop(ui, 3, umur, |ui| {
+                ui.add(egui::TextEdit::singleline(&mut form.password)
+                    .password(true)
+                    .hint_text("Password")
+                    .desired_width(f32::INFINITY)
+                    .margin(egui::Margin::symmetric(10, 8)));
+            });
             let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if theme::primary_button(ui, "   Masuk   ").clicked() || enter {
-                match authenticate(&form.username, &form.password) {
-                    Ok(session) => {
-                        result = Some(session);
-                        *form = LoginForm::default(); // password tidak disimpan
+            pop(ui, 4, umur, |ui| {
+                if theme::primary_button(ui, "   Masuk   ").clicked() || enter {
+                    match authenticate(&form.username, &form.password) {
+                        Ok(session) => {
+                            result = Some(session);
+                            *form = LoginForm::default(); // password tidak disimpan
+                        }
+                        Err(msg) => form.error = Some(msg),
                     }
-                    Err(msg) => form.error = Some(msg),
                 }
-            }
-            if theme::secondary_button(ui, "Monitor cepat").clicked() {
-                result = Some(Session::guest());
-                *form = LoginForm::default();
-            }
-            if let Some(msg) = &form.error {
-                ui.label(RichText::new(msg).size(12.0));
-            }
-            ui.label(RichText::new("Mode demo: login belum diverifikasi ke server.")
-                .size(10.5).color(theme::dim()));
+            });
+            pop(ui, 5, umur, |ui| {
+                if theme::secondary_button(ui, "Monitor cepat").clicked() {
+                    result = Some(Session::guest());
+                    *form = LoginForm::default();
+                }
+            });
+            pop(ui, 6, umur, |ui| {
+                if let Some(msg) = &form.error {
+                    ui.label(RichText::new(msg).size(12.0));
+                }
+                ui.label(RichText::new("Mode demo: login belum diverifikasi ke server.")
+                    .size(10.5).color(theme::dim()));
+            });
         });
     });
     result

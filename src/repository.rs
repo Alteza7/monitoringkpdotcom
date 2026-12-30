@@ -5,7 +5,6 @@ use crate::models::{
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Abstraction layer so `MockRepository` can later be swapped with `HttpRepository`.
 #[allow(dead_code)]
 pub trait LogbookRepository {
     fn identitas(&self) -> &IdentitasKp;
@@ -45,7 +44,6 @@ pub trait LogbookRepository {
     fn save(&self) -> Result<(), String>;
 }
 
-/// Local JSON-backed mock repository seeded strictly with dummy demo data.
 pub struct MockRepository {
     storage_path: PathBuf,
     db: AppDatabase,
@@ -186,7 +184,6 @@ impl LogbookRepository for MockRepository {
             .filter(|d| d.minggu == active_week && d.kind == DocumentKind::ProgresPdf)
             .count();
 
-        // Target dummy: 5 hari kerja per minggu, minimal 1 PDF dan 1 foto per minggu.
         let target_minggu_entri = 5.0;
         let kelengkapan_logbook_pct = (entri_minggu_ini as f32 / target_minggu_entri).clamp(0.0, 1.0);
         let pdf_ok = if pdf_minggu_ini >= 1 { 0.5 } else { 0.0 };

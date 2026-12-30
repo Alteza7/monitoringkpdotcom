@@ -31,14 +31,12 @@ impl LogbookForm {
         }
     }
 
-    /// Kosongkan isian setelah tersimpan; tanggal dan jam dipertahankan.
     pub fn clear(&mut self) {
         self.kegiatan.clear();
         self.benar = false;
         self.errors.clear();
     }
 
-    /// Mengembalikan entri (dan peringatan) jika isian valid dan diminta simpan.
     pub fn show(&mut self, ui: &mut egui::Ui, minggu: u32) -> Option<(LogbookEntry, Vec<String>)> {
         ui.horizontal(|ui| {
             ui.label("Jam");

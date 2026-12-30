@@ -1,8 +1,8 @@
 use crate::models::{DocumentKind, LogbookEntry};
 
 pub const MAX_KEGIATAN_CHARS: usize = 4000;
-pub const MAX_PDF_BYTES: u64 = 1_048_576; // 1 MB
-pub const MAX_FOTO_BYTES: u64 = 512_000; // 500 KB
+pub const MAX_PDF_BYTES: u64 = 1_048_576;
+pub const MAX_FOTO_BYTES: u64 = 512_000;
 
 const RISKY_SQL_KEYWORDS: [&str; 4] = ["select", "insert", "update", "delete"];
 
@@ -18,7 +18,6 @@ impl ValidationReport {
     }
 }
 
-/// Parse HH:MM strictly and return minutes since 00:00.
 pub fn parse_hhmm(input: &str) -> Option<u32> {
     let s = input.trim();
     if s.len() != 5 || s.as_bytes()[2] != b':' {
@@ -32,7 +31,6 @@ pub fn parse_hhmm(input: &str) -> Option<u32> {
     Some(hour * 60 + minute)
 }
 
-/// Detect standalone SQL-like keywords that may cause the legacy form to reject saving.
 pub fn find_risky_keywords(text: &str) -> Vec<&'static str> {
     let mut found = Vec::new();
     let lower = text.to_lowercase();
@@ -49,7 +47,6 @@ pub fn find_risky_keywords(text: &str) -> Vec<&'static str> {
     found
 }
 
-/// Validate a logbook entry according to the original form rules.
 pub fn validate_logbook(entry: &LogbookEntry) -> ValidationReport {
     let mut report = ValidationReport::default();
 
@@ -107,7 +104,6 @@ pub fn validate_logbook(entry: &LogbookEntry) -> ValidationReport {
     report
 }
 
-/// Validate upload extension and file size limits.
 pub fn validate_document(kind: DocumentKind, file_name: &str, size_bytes: u64) -> ValidationReport {
     let mut report = ValidationReport::default();
     let lower = file_name.trim().to_lowercase();

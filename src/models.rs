@@ -28,7 +28,6 @@ impl Role {
         matches!(self, Role::Tamu)
     }
 
-    /// Tamu never gets admin access.
     pub fn can_access_admin(self) -> bool {
         matches!(self, Role::Admin)
     }

@@ -1,14 +1,12 @@
 use crate::theme;
 use eframe::egui::{self, Margin, Sense, Stroke, Vec2, epaint::Shadow};
 
-/// Tombol panah bulat yang membesar saat disentuh.
 pub fn chevron(ui: &mut egui::Ui, kanan: bool, aktif: bool) -> bool {
     let sense = if aktif { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(28.0), sense);
     let t = ui.ctx().animate_bool_with_time(resp.id, aktif && resp.hovered(), 0.15);
     let c = rect.center();
     let warna = if aktif { theme::text() } else { theme::border_strong() };
-    // Latar hanya muncul saat disentuh
     if t > 0.0 {
         ui.painter().circle_filled(c, 14.0 * t, theme::surface_hover());
     }
@@ -22,7 +20,6 @@ pub fn chevron(ui: &mut egui::Ui, kanan: bool, aktif: bool) -> bool {
     resp.clicked()
 }
 
-/// Gelembung minggu: klik angka untuk mengetik nomor lalu Enter. Untuk layout kanan ke kiri.
 pub fn week_bubble(ui: &mut egui::Ui, minggu: &mut u32, total: u32) {
     let id = ui.id().with("week_bubble");
     let hover: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
@@ -36,7 +33,6 @@ pub fn week_bubble(ui: &mut egui::Ui, minggu: &mut u32, total: u32) {
     if chevron(ui, true, *minggu < total) {
         *minggu += 1;
     }
-    // Hanya tulisan minggu yang diberi kotak, juga saat mengetik
     let resp = egui::Frame::new()
         .fill(theme::surface_top())
         .stroke(Stroke::new(1.0, theme::border_strong()))
@@ -44,7 +40,6 @@ pub fn week_bubble(ui: &mut egui::Ui, minggu: &mut u32, total: u32) {
         .shadow(shadow)
         .inner_margin(Margin::symmetric(10, 3))
         .show(ui, |ui| {
-            // Kotak ketik bawaan egui juga dibuat polos
             let v = ui.visuals_mut();
             v.extreme_bg_color = egui::Color32::TRANSPARENT;
             v.text_edit_bg_color = Some(egui::Color32::TRANSPARENT);
@@ -73,7 +68,6 @@ fn dua_digit(ui: &mut egui::Ui, v: &mut u32, maks: u32) {
         .custom_formatter(|n, _| format!("{:02}", n as u32)));
 }
 
-/// Jam HH:MM: ketik angkanya atau geser.
 pub fn jam(ui: &mut egui::Ui, nilai: &mut (u32, u32)) {
     ui.spacing_mut().item_spacing.x = 3.0;
     dua_digit(ui, &mut nilai.0, 23);
@@ -115,7 +109,6 @@ impl Tanggal {
         }
     }
 
-    /// Kolom hari pertama bulan ini, 0 = Senin.
     fn kolom_awal(&self) -> u32 {
         let t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
         let y = if self.bulan < 3 { self.tahun - 1 } else { self.tahun };
@@ -131,7 +124,6 @@ impl Tanggal {
     }
 }
 
-/// Tombol tanggal yang membuka kalender kecil di bawahnya.
 pub fn kalender(ui: &mut egui::Ui, tgl: &mut Tanggal, buka: &mut bool) {
     let label = format!("{} {} {}", tgl.hari, BULAN[tgl.bulan as usize - 1], tgl.tahun);
     if theme::secondary_button(ui, &label).clicked() {
@@ -168,4 +160,21 @@ pub fn kalender(ui: &mut egui::Ui, tgl: &mut Tanggal, buka: &mut bool) {
             }
         }
     });
+}
+
+pub fn pop(ui: &mut egui::Ui, urutan: usize, umur: Option<f32>, isi: impl FnOnce(&mut egui::Ui)) {
+    let t = umur.map_or(1.0, |u| ((u - urutan.min(8) as f32 * 0.06) / 0.7).clamp(0.0, 1.0));
+    let e = if t >= 1.0 { 1.0 } else { 1.0 - (-8.0 * t).exp() * (14.0 * t).cos() };
+    let skala = 0.82 + 0.18 * e;
+
+    let id = ui.id().with(("pop", urutan));
+    let pusat = ui.data(|d| d.get_temp::<egui::Rect>(id))
+        .map_or(ui.cursor().min, |r| r.center());
+    let geser = pusat.to_vec2() * (1.0 - skala) + egui::vec2(0.0, (1.0 - e) * 36.0);
+
+    let hasil = ui.with_visual_transform(egui::emath::TSTransform::new(geser, skala), |ui| {
+        ui.multiply_opacity((t * 4.0).min(1.0));
+        isi(ui);
+    });
+    ui.data_mut(|d| d.insert_temp(id, hasil.response.rect));
 }

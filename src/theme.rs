@@ -6,7 +6,6 @@ use eframe::egui::{
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-// Strict monochrome palette: black, white, gray, and gradients only.
 static LIGHT: AtomicBool = AtomicBool::new(true);
 
 pub fn is_light() -> bool {
@@ -14,7 +13,6 @@ pub fn is_light() -> bool {
 }
 
 pub fn toggle(ctx: &egui::Context) {
-    // Simpan warna latar lama untuk transisi memudar
     let start = (ctx.input(|i| i.time), bg());
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("theme_fade"), start));
     LIGHT.store(!is_light(), Ordering::Relaxed);
@@ -25,7 +23,6 @@ fn pick(dark: u8, light: u8) -> Color32 {
     Color32::from_gray(if is_light() { light } else { dark })
 }
 
-/// Abu-abu tambahan: otomatis dibalik pada mode terang.
 pub fn shade(v: u8) -> Color32 {
     pick(v, 255 - v)
 }
@@ -49,7 +46,6 @@ pub fn window_dot_3() -> Color32 { pick(0x5e, 0xa0) }
 pub const CARD_RADIUS: u8 = 12;
 pub const CONTROL_RADIUS: u8 = 8;
 
-/// Apply the monochrome dark theme globally to the egui context.
 pub fn apply_theme(ctx: &egui::Context) {
     ctx.set_theme(if is_light() { egui::Theme::Light } else { egui::Theme::Dark });
     sync_title_bar(ctx, 0);
@@ -108,17 +104,14 @@ pub fn apply_theme(ctx: &egui::Context) {
     style.spacing.button_padding = Vec2::new(12.0, 7.0);
     style.spacing.window_margin = Margin::same(14);
     style.spacing.interact_size = Vec2::new(40.0, 28.0);
-    // Scrollbar punya ruang sendiri, tidak menimpa konten
     style.spacing.scroll = egui::style::ScrollStyle::solid();
     style.spacing.scroll.bar_width = 6.0;
     style.interaction.selectable_labels = false;
 
-    // Pasang ke kedua slot supaya warna benar sejak frame pertama
     ctx.set_style_of(egui::Theme::Dark, style.clone());
     ctx.set_style_of(egui::Theme::Light, style);
 }
 
-/// Draw a subtle monochrome dot grid on the background canvas.
 pub fn draw_dot_grid(painter: &Painter, rect: Rect) {
     let spacing = 22.0;
     let start_x = rect.left() + (spacing * 0.5);
@@ -135,14 +128,12 @@ pub fn draw_dot_grid(painter: &Painter, rect: Rect) {
     }
 }
 
-/// Linearly interpolate between two monochrome colors.
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let lerp = |u: u8, v: u8| (u as f32 + (v as f32 - u as f32) * t).round() as u8;
     Color32::from_rgba_unmultiplied(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()), lerp(a.a(), b.a()))
 }
 
-/// Paint three subtle gray mini-window dots.
 pub fn paint_window_dots(ui: &mut egui::Ui) {
     let desired = Vec2::new(34.0, 10.0);
     let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
@@ -156,7 +147,6 @@ pub fn paint_window_dots(ui: &mut egui::Ui) {
     }
 }
 
-/// Render a mini-window style card with gradient surface, 12px radius, border, and 3 gray dots.
 pub fn window_card<R>(
     ui: &mut egui::Ui,
     title: &str,
@@ -168,7 +158,6 @@ pub fn window_card<R>(
         .inner_margin(Margin::symmetric(16, 14))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            // Mini-window header row
             ui.horizontal(|ui| {
                 paint_window_dots(ui);
                 ui.add_space(6.0);
@@ -192,7 +181,6 @@ pub fn window_card<R>(
 
     let card_rect = inner.response.rect;
     let painter = ui.painter().clone();
-    // Paint background into the reserved slot behind the content
     let mut bg_shapes = Vec::new();
     let r = (CARD_RADIUS as f32).min(card_rect.width() * 0.5).min(card_rect.height() * 0.5);
     bg_shapes.push(build_gradient_mesh_shape(card_rect, r, surface_top(), surface_bottom()));
@@ -252,7 +240,6 @@ fn build_gradient_mesh_shape(rect: Rect, r: f32, top: Color32, bottom: Color32) 
     Shape::mesh(mesh)
 }
 
-/// Compact KPI stat card in mini-window style.
 pub fn stat_card(ui: &mut egui::Ui, label: &str, value: &str, subtitle: &str, icon: &str) {
     window_card(ui, label, Some(icon), |ui| {
         ui.label(RichText::new(value).size(30.0).strong().color(text()));
@@ -261,7 +248,6 @@ pub fn stat_card(ui: &mut egui::Ui, label: &str, value: &str, subtitle: &str, ic
     });
 }
 
-/// Primary button: solid white fill (#f5f5f5) with black text (#0a0a0a).
 pub fn primary_button(ui: &mut egui::Ui, label: &str) -> Response {
     let rich = RichText::new(label).size(13.0).strong().color(bg());
     let btn = egui::Button::new(rich)
@@ -272,7 +258,6 @@ pub fn primary_button(ui: &mut egui::Ui, label: &str) -> Response {
     ui.add(btn)
 }
 
-/// Secondary button: dark bordered monochrome button.
 pub fn secondary_button(ui: &mut egui::Ui, label: &str) -> Response {
     let rich = RichText::new(label).size(12.5).color(text());
     let btn = egui::Button::new(rich)
@@ -283,7 +268,6 @@ pub fn secondary_button(ui: &mut egui::Ui, label: &str) -> Response {
     ui.add(btn)
 }
 
-/// Monochrome status pill differentiated strictly by icon + label.
 pub fn status_badge(ui: &mut egui::Ui, icon: &str, label: &str) {
     egui::Frame::new()
         .fill(shade(0x1f))
@@ -299,7 +283,6 @@ pub fn status_badge(ui: &mut egui::Ui, icon: &str, label: &str) {
         });
 }
 
-/// Subtle horizontal progress bar in strict monochrome grayscale.
 pub fn progress_bar(ui: &mut egui::Ui, fraction: f32, height: f32) {
     let frac = fraction.clamp(0.0, 1.0);
     let width = ui.available_width().max(40.0);
@@ -314,7 +297,6 @@ pub fn progress_bar(ui: &mut egui::Ui, fraction: f32, height: f32) {
     }
 }
 
-/// Toggle geser: matahari = terang, bulan = gelap. Digambar langsung tanpa emoji.
 pub fn theme_switch(ui: &mut egui::Ui) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(60.0, 30.0), Sense::click());
     let hint = if is_light() { "Ganti ke mode gelap" } else { "Ganti ke mode terang" };
@@ -322,7 +304,6 @@ pub fn theme_switch(ui: &mut egui::Ui) {
     if resp.clicked() {
         toggle(ui.ctx());
     }
-    // 0 = terang (knob di kiri), 1 = gelap (knob di kanan)
     let t = ui.ctx().animate_bool_with_time(resp.id, !is_light(), 0.2);
     let painter = ui.painter();
     painter.rect_filled(rect, 15, surface_hover());
@@ -333,7 +314,6 @@ pub fn theme_switch(ui: &mut egui::Ui) {
     let knob = Pos2::new(left.x + (right.x - left.x) * t, left.y);
     painter.circle_filled(knob, 12.0, text());
 
-    // Ikon di atas knob memakai warna latar, yang lain redup
     let sun = if is_light() { bg() } else { muted() };
     painter.circle_filled(left, 3.5, sun);
     for i in 0..8 {
@@ -346,7 +326,6 @@ pub fn theme_switch(ui: &mut egui::Ui) {
     painter.circle_filled(right + Vec2::new(3.5, -2.5), 5.5, behind);
 }
 
-/// Lapisan warna tema lama yang memudar. Panggil paling akhir tiap frame.
 pub fn paint_fade(ctx: &egui::Context) {
     const DURATION: f32 = 0.45;
     let id = egui::Id::new("theme_fade");
