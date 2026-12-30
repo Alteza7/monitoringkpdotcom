@@ -91,23 +91,55 @@ pub fn kotak_ketik(ui: &mut egui::Ui, draf: &mut String) -> bool {
     enter
 }
 
-pub fn gelembung(ui: &mut egui::Ui, isi: &str, umur: Option<f32>) {
+pub fn gelembung(ui: &mut egui::Ui, isi: &str, umur: Option<f32>, nomor: usize) -> bool {
     let t = umur.map_or(1.0, |u| (u / 0.7).clamp(0.0, 1.0));
     let e = if t >= 1.0 { 1.0 } else { 1.0 - (-8.0 * t).exp() * (14.0 * t).cos() };
     if t < 1.0 {
         ui.ctx().request_repaint();
     }
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+    let balon = ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
         ui.add_space(4.0 + ((1.0 - e) * 90.0).max(0.0));
         egui::Frame::new()
             .fill(theme::surface_hover())
             .corner_radius(egui::CornerRadius { nw: 20, ne: 20, sw: 20, se: 6 })
             .inner_margin(Margin::symmetric(16, (6.0 + 6.0 * e).clamp(0.0, 18.0) as i8))
             .show(ui, |ui| {
-                ui.set_max_width((ui.available_width() - 28.0).max(80.0));
+                ui.set_max_width((ui.available_width() - 44.0).max(80.0));
                 ui.add(egui::Label::new(berformat_ukuran(isi, 15.0)).wrap());
-            });
-    });
+            })
+            .response
+            .rect
+    }).inner;
+    tombol_hapus(ui, balon, nomor)
+}
+
+/// Tersembunyi sampai kursor berada di atas pesan.
+fn tombol_hapus(ui: &mut egui::Ui, balon: egui::Rect, nomor: usize) -> bool {
+    let id = ui.id().with(("hapus", nomor));
+    let pusat = egui::pos2(balon.left() - 20.0, balon.center().y);
+    let area = egui::Rect::from_center_size(pusat, egui::Vec2::splat(30.0));
+    // Celah antara pesan dan tombol ikut dihitung supaya tombol tidak hilang saat didekati
+    let terlihat = ui.rect_contains_pointer(balon.union(area));
+    let t = ui.ctx().animate_bool_with_time(id, terlihat, 0.18);
+    if t <= 0.0 {
+        return false;
+    }
+
+    let sense = if terlihat { egui::Sense::click() } else { egui::Sense::hover() };
+    let resp = ui.interact(area, id, sense).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let sentuh = ui.ctx().animate_bool_with_time(id.with("sentuh"), resp.hovered(), 0.12);
+    // Membal sedikit saat muncul
+    let skala = t + (t * std::f32::consts::PI).sin() * 0.3 + 0.12 * sentuh;
+
+    let p = ui.painter();
+    let latar = if resp.hovered() { theme::surface_hover() } else { theme::surface_top() };
+    p.circle_filled(pusat, 13.0 * skala, latar);
+    p.circle_stroke(pusat, 13.0 * skala, egui::Stroke::new(1.0, theme::border_strong()));
+    let garis = egui::Stroke::new(1.8, if resp.hovered() { theme::text() } else { theme::muted() });
+    let r = 4.0 * skala;
+    p.line_segment([pusat + egui::vec2(-r, -r), pusat + egui::vec2(r, r)], garis);
+    p.line_segment([pusat + egui::vec2(-r, r), pusat + egui::vec2(r, -r)], garis);
+    resp.on_hover_text("Hapus pengumuman").clicked()
 }
 
 pub fn tab_pengumuman(ui: &mut egui::Ui, tepi: f32, tengah_y: f32, pantul: f32) -> egui::Response {

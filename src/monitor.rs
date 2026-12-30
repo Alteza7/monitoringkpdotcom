@@ -30,6 +30,7 @@ pub struct Monitor {
     draf: String,
     pub pesan: Vec<Pengumuman>,
     error: Option<String>,
+    dihapus: Option<(usize, f64)>,
 }
 
 impl Monitor {
@@ -51,6 +52,7 @@ impl Monitor {
             draf: String::new(),
             pesan,
             error: None,
+            dihapus: None,
         }
     }
 
@@ -60,6 +62,13 @@ impl Monitor {
         }
         self.pesan.insert(0, Pengumuman { isi: self.draf.trim().to_string() });
         self.draf.clear();
+        if let Some((i, _)) = &mut self.dihapus {
+            *i += 1;
+        }
+        self.simpan();
+    }
+
+    fn simpan(&mut self) {
         let saved = std::fs::create_dir_all("data").and_then(|_| {
             std::fs::write(PATH, serde_json::to_string_pretty(&self.pesan).unwrap_or_default())
         });
@@ -169,9 +178,34 @@ impl Monitor {
                             ui.label(RichText::new("Belum ada pengumuman.").color(theme::muted()));
                         }
                         let now = ui.input(|i| i.time);
+                        let mut diklik = None;
                         for (i, p) in self.pesan.iter().enumerate().rev() {
                             let umur = self.terkirim.filter(|_| i == 0).map(|s| (now - s) as f32);
-                            crate::chat::gelembung(ui, &p.isi, umur);
+                            // Pesan yang dihapus meluncur ke kanan sambil memudar
+                            let k = self.dihapus
+                                .filter(|(n, _)| *n == i)
+                                .map_or(0.0, |(_, s)| ((now - s) as f32 / 0.28).min(1.0));
+                            let geser = egui::vec2(k * k * 260.0, 0.0);
+                            ui.with_visual_transform(egui::emath::TSTransform::from_translation(geser), |ui| {
+                                ui.multiply_opacity(1.0 - k);
+                                if crate::chat::gelembung(ui, &p.isi, umur, i) {
+                                    diklik = Some(i);
+                                }
+                            });
+                        }
+                        if let (None, Some(i)) = (self.dihapus, diklik) {
+                            self.dihapus = Some((i, now));
+                        }
+                        if let Some((i, mulai)) = self.dihapus {
+                            ui.ctx().request_repaint();
+                            if now - mulai >= 0.28 {
+                                if i < self.pesan.len() {
+                                    self.pesan.remove(i);
+                                    self.simpan();
+                                }
+                                self.dihapus = None;
+                                self.terkirim = None;
+                            }
                         }
                         ui.add_space(4.0);
                     });
