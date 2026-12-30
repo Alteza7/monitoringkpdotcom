@@ -144,7 +144,11 @@ pub fn gelembung(ui: &mut egui::Ui, isi: &str, umur: Option<f32>, nomor: usize) 
                 ))
                 .show(ui, |ui| {
                     ui.set_max_width((ui.available_width() - 44.0).max(80.0));
-                    ui.add(egui::Label::new(berformat_ukuran(isi, 15.0)).wrap());
+                    ui.add(
+                        egui::Label::new(berformat_ukuran(isi, 15.0))
+                            .wrap()
+                            .halign(egui::Align::LEFT),
+                    );
                 })
                 .response
                 .rect
