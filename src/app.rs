@@ -53,6 +53,7 @@ pub struct App {
     login: LoginForm,
     form: LogbookForm,
     last_activity: f64,
+    frame_awal: u8,
     active_section: NavSection,
     active_week: u32,
     notice: Option<String>,
@@ -73,6 +74,7 @@ impl App {
             login: LoginForm::default(),
             form: LogbookForm::new(DEMO_TODAY),
             last_activity: 0.0,
+            frame_awal: 0,
             active_section: NavSection::Beranda,
             active_week: 1,
             notice,
@@ -124,13 +126,7 @@ impl App {
                     ui.add_space(8.0);
                     theme::theme_switch(ui);
                     ui.add_space(12.0);
-                    if ui.add_enabled(self.active_week < total_weeks, egui::Button::new(">")).clicked() {
-                        self.active_week += 1;
-                    }
-                    ui.label(format!("Minggu {}", self.active_week));
-                    if ui.add_enabled(self.active_week > 1, egui::Button::new("<")).clicked() {
-                        self.active_week -= 1;
-                    }
+                    crate::widgets::week_bubble(ui, &mut self.active_week, total_weeks);
                 });
             });
         });
@@ -332,6 +328,11 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Title bar: atur ulang setelah jendela benar-benar tampil
+        if self.frame_awal < 10 {
+            self.frame_awal += 1;
+            theme::sync_title_bar(ui.ctx(), self.frame_awal);
+        }
         // Sesi berakhir otomatis jika tidak ada aktivitas
         let (now, active) = ui.input(|i| (i.time, !i.events.is_empty()));
         let limit = f64::from(self.session.timeout_minutes) * 60.0;

@@ -1,11 +1,13 @@
 mod app;
 mod auth;
+mod chat;
 mod form;
 mod models;
 mod monitor;
 mod repository;
 mod theme;
 mod validation;
+mod widgets;
 
 use eframe::egui;
 
@@ -22,6 +24,7 @@ fn main() -> eframe::Result {
         "Monitoring KP",
         options,
         Box::new(|cc| {
+            chat::pasang_font_tebal(&cc.egui_ctx);
             theme::apply_theme(&cc.egui_ctx);
             Ok(Box::new(app::App::new()))
         }),

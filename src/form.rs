@@ -1,12 +1,14 @@
 use crate::models::{LogbookEntry, LogbookStatus};
 use crate::theme;
+use crate::widgets::{self, Tanggal};
 use crate::validation::validate_logbook;
 use eframe::egui::{self, RichText};
 
 pub struct LogbookForm {
-    tanggal: String,
-    mulai: String,
-    selesai: String,
+    tanggal: Tanggal,
+    buka_kalender: bool,
+    mulai: (u32, u32),
+    selesai: (u32, u32),
     kegiatan: String,
     sesuai: bool,
     matkul: String,
@@ -17,9 +19,10 @@ pub struct LogbookForm {
 impl LogbookForm {
     pub fn new(today: &str) -> Self {
         Self {
-            tanggal: today.to_string(),
-            mulai: "08:00".to_string(),
-            selesai: "16:00".to_string(),
+            tanggal: Tanggal::parse(today),
+            buka_kalender: false,
+            mulai: (8, 0),
+            selesai: (16, 0),
             kegiatan: String::new(),
             sesuai: false,
             matkul: String::new(),
@@ -38,13 +41,14 @@ impl LogbookForm {
     /// Mengembalikan entri (dan peringatan) jika isian valid dan diminta simpan.
     pub fn show(&mut self, ui: &mut egui::Ui, minggu: u32) -> Option<(LogbookEntry, Vec<String>)> {
         ui.horizontal(|ui| {
-            ui.label("Tanggal");
-            ui.add(egui::TextEdit::singleline(&mut self.tanggal).desired_width(100.0));
             ui.label("Jam");
-            ui.add(egui::TextEdit::singleline(&mut self.mulai).desired_width(50.0));
+            widgets::jam(ui, &mut self.mulai);
+            ui.add_space(8.0);
             ui.label("sampai");
-            ui.add(egui::TextEdit::singleline(&mut self.selesai).desired_width(50.0));
+            ui.add_space(8.0);
+            widgets::jam(ui, &mut self.selesai);
         });
+        widgets::kalender(ui, &mut self.tanggal, &mut self.buka_kalender);
         ui.add(egui::TextEdit::multiline(&mut self.kegiatan)
             .hint_text("Hari ini ngapain saja?")
             .desired_rows(4)
@@ -70,9 +74,9 @@ impl LogbookForm {
         let entry = LogbookEntry {
             id: 0,
             minggu,
-            tanggal: self.tanggal.trim().to_string(),
-            jam_mulai: self.mulai.trim().to_string(),
-            jam_selesai: self.selesai.trim().to_string(),
+            tanggal: self.tanggal.iso(),
+            jam_mulai: format!("{:02}:{:02}", self.mulai.0, self.mulai.1),
+            jam_selesai: format!("{:02}:{:02}", self.selesai.0, self.selesai.1),
             kegiatan: self.kegiatan.trim().to_string(),
             sesuai_matkul: self.sesuai,
             matkul_terkait: if self.sesuai { self.matkul.trim().to_string() } else { String::new() },
