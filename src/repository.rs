@@ -1,0 +1,500 @@
+use crate::models::{
+    ActivityRecord, AppDatabase, DashboardSummary, DocumentKind, DocumentRecord, IdentitasKp,
+    LogbookEntry, LogbookStatus, Role, SupervisorNote, SupervisorSource, UserAccount,
+};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Abstraction layer so `MockRepository` can later be swapped with `HttpRepository`.
+#[allow(dead_code)]
+pub trait LogbookRepository {
+    fn identitas(&self) -> &IdentitasKp;
+    fn accounts(&self) -> &[UserAccount];
+    fn logbooks(&self) -> &[LogbookEntry];
+    fn documents(&self) -> &[DocumentRecord];
+    fn notes(&self) -> &[SupervisorNote];
+    fn activities(&self) -> &[ActivityRecord];
+
+    fn logbooks_by_week(&self, minggu: u32) -> Vec<&LogbookEntry> {
+        self.logbooks()
+            .iter()
+            .filter(|entry| entry.minggu == minggu)
+            .collect()
+    }
+
+    fn documents_by_week(&self, minggu: u32) -> Vec<&DocumentRecord> {
+        self.documents()
+            .iter()
+            .filter(|doc| doc.minggu == minggu)
+            .collect()
+    }
+
+    fn notes_by_week(&self, minggu: u32) -> Vec<&SupervisorNote> {
+        self.notes()
+            .iter()
+            .filter(|note| note.minggu == minggu)
+            .collect()
+    }
+
+    fn summary(&self, active_week: u32, today: &str) -> DashboardSummary;
+
+    fn add_logbook(&mut self, entry: LogbookEntry) -> Result<u64, String>;
+    fn delete_logbook(&mut self, id: u64) -> Result<(), String>;
+    fn add_document(&mut self, doc: DocumentRecord) -> Result<u64, String>;
+    fn add_note(&mut self, note: SupervisorNote) -> Result<u64, String>;
+    fn save(&self) -> Result<(), String>;
+}
+
+/// Local JSON-backed mock repository seeded strictly with dummy demo data.
+pub struct MockRepository {
+    storage_path: PathBuf,
+    db: AppDatabase,
+    last_storage_note: String,
+}
+
+impl MockRepository {
+    pub fn load_or_seed(storage_path: impl AsRef<Path>) -> Self {
+        let path = storage_path.as_ref().to_path_buf();
+        if path.exists() {
+            match fs::read_to_string(&path)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<AppDatabase>(&raw).ok())
+            {
+                Some(db) => {
+                    return Self {
+                        last_storage_note: format!("JSON lokal dimuat ({})", path.display()),
+                        storage_path: path,
+                        db,
+                    };
+                }
+                None => {
+                    let db = seed_dummy_db();
+                    let repo = Self {
+                        last_storage_note: "JSON lokal tidak valid, memakai data demo.".to_string(),
+                        storage_path: path,
+                        db,
+                    };
+                    let _ = repo.save();
+                    return repo;
+                }
+            }
+        }
+
+        let db = seed_dummy_db();
+        let mut repo = Self {
+            storage_path: path,
+            db,
+            last_storage_note: String::new(),
+        };
+        repo.last_storage_note = match repo.save() {
+            Ok(()) => format!("Seed demo tersimpan ke {}", repo.storage_path.display()),
+            Err(err) => format!("Mode memori sementara ({err})"),
+        };
+        repo
+    }
+
+    pub fn last_storage_note(&self) -> &str {
+        &self.last_storage_note
+    }
+
+    pub fn storage_path_label(&self) -> String {
+        self.storage_path.display().to_string()
+    }
+
+    fn alloc_id(&mut self) -> u64 {
+        let id = self.db.next_id;
+        self.db.next_id += 1;
+        id
+    }
+
+    fn push_activity(&mut self, aktor: &str, aksi: &str, detail: String) {
+        let id = self.alloc_id();
+        self.db.activities.insert(
+            0,
+            ActivityRecord {
+                id,
+                waktu: "2026-12-30 09:00".to_string(),
+                aktor: aktor.to_string(),
+                aksi: aksi.to_string(),
+                detail,
+            },
+        );
+    }
+}
+
+impl LogbookRepository for MockRepository {
+    fn identitas(&self) -> &IdentitasKp {
+        &self.db.identitas
+    }
+
+    fn accounts(&self) -> &[UserAccount] {
+        &self.db.accounts
+    }
+
+    fn logbooks(&self) -> &[LogbookEntry] {
+        &self.db.logbooks
+    }
+
+    fn documents(&self) -> &[DocumentRecord] {
+        &self.db.documents
+    }
+
+    fn notes(&self) -> &[SupervisorNote] {
+        &self.db.notes
+    }
+
+    fn activities(&self) -> &[ActivityRecord] {
+        &self.db.activities
+    }
+
+    fn summary(&self, active_week: u32, today: &str) -> DashboardSummary {
+        let entri_hari_ini = self
+            .db
+            .logbooks
+            .iter()
+            .filter(|entry| entry.tanggal == today)
+            .count();
+        let entri_minggu_ini = self
+            .db
+            .logbooks
+            .iter()
+            .filter(|entry| entry.minggu == active_week)
+            .count();
+        let total_entri = self.db.logbooks.len();
+        let total_foto = self
+            .db
+            .documents
+            .iter()
+            .filter(|d| d.kind == DocumentKind::FotoJpg)
+            .count();
+        let total_pdf = self
+            .db
+            .documents
+            .iter()
+            .filter(|d| d.kind == DocumentKind::ProgresPdf)
+            .count();
+        let foto_minggu_ini = self
+            .db
+            .documents
+            .iter()
+            .filter(|d| d.minggu == active_week && d.kind == DocumentKind::FotoJpg)
+            .count();
+        let pdf_minggu_ini = self
+            .db
+            .documents
+            .iter()
+            .filter(|d| d.minggu == active_week && d.kind == DocumentKind::ProgresPdf)
+            .count();
+
+        // Target dummy: 5 hari kerja per minggu, minimal 1 PDF dan 1 foto per minggu.
+        let target_minggu_entri = 5.0;
+        let kelengkapan_logbook_pct = (entri_minggu_ini as f32 / target_minggu_entri).clamp(0.0, 1.0);
+        let pdf_ok = if pdf_minggu_ini >= 1 { 0.5 } else { 0.0 };
+        let foto_ok = if foto_minggu_ini >= 1 { 0.5 } else { 0.0 };
+        let kelengkapan_dokumentasi_pct = pdf_ok + foto_ok;
+
+        let max_week = self
+            .db
+            .logbooks
+            .iter()
+            .map(|e| e.minggu)
+            .chain(self.db.documents.iter().map(|d| d.minggu))
+            .chain(self.db.notes.iter().map(|n| n.minggu))
+            .max()
+            .unwrap_or(1)
+            .max(1);
+
+        DashboardSummary {
+            entri_hari_ini,
+            entri_minggu_ini,
+            total_entri,
+            total_foto,
+            total_pdf,
+            foto_minggu_ini,
+            pdf_minggu_ini,
+            kelengkapan_logbook_pct,
+            kelengkapan_dokumentasi_pct,
+            total_minggu_kp: max_week.max(4),
+        }
+    }
+
+    fn add_logbook(&mut self, mut entry: LogbookEntry) -> Result<u64, String> {
+        let id = self.alloc_id();
+        entry.id = id;
+        let detail = format!("Minggu {} • {}", entry.minggu, entry.tanggal);
+        self.db.logbooks.push(entry);
+        self.push_activity("Mahasiswa Demo", "Tambah logbook", detail);
+        self.save()?;
+        Ok(id)
+    }
+
+    fn delete_logbook(&mut self, id: u64) -> Result<(), String> {
+        let before = self.db.logbooks.len();
+        self.db.logbooks.retain(|entry| entry.id != id);
+        if self.db.logbooks.len() == before {
+            return Err("Entri logbook tidak ditemukan.".to_string());
+        }
+        self.push_activity("Mahasiswa Demo", "Hapus logbook", format!("ID #{id}"));
+        self.save()
+    }
+
+    fn add_document(&mut self, mut doc: DocumentRecord) -> Result<u64, String> {
+        let id = self.alloc_id();
+        doc.id = id;
+        let detail = format!("{} ({})", doc.file_name, doc.kind.label());
+        self.db.documents.push(doc);
+        self.push_activity("Mahasiswa Demo", "Unggah dokumen", detail);
+        self.save()?;
+        Ok(id)
+    }
+
+    fn add_note(&mut self, mut note: SupervisorNote) -> Result<u64, String> {
+        let id = self.alloc_id();
+        note.id = id;
+        let detail = format!("Minggu {} • {}", note.minggu, note.source.label());
+        self.db.notes.push(note);
+        self.push_activity("Pembimbing Demo", "Catatan baru", detail);
+        self.save()?;
+        Ok(id)
+    }
+
+    fn save(&self) -> Result<(), String> {
+        if let Some(parent) = self.storage_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| format!("Gagal membuat folder data: {e}"))?;
+        }
+        let json = serde_json::to_string_pretty(&self.db)
+            .map_err(|e| format!("Gagal serialisasi JSON: {e}"))?;
+        fs::write(&self.storage_path, json)
+            .map_err(|e| format!("Gagal menulis file JSON: {e}"))
+    }
+}
+
+fn seed_dummy_db() -> AppDatabase {
+    AppDatabase {
+        identitas: IdentitasKp {
+            nama: "Mahasiswa Demo KP".to_string(),
+            nrp: "3120600001".to_string(),
+            pembimbing_pens: "Dosen Pembimbing Contoh, M.Kom.".to_string(),
+            tempat_kp: "PT Teknologi Contoh Nusantara".to_string(),
+            tanggal_mulai: "2026-12-21".to_string(),
+            tanggal_selesai: "2027-02-12".to_string(),
+            tahun_ajaran: "2026/2027".to_string(),
+            semester: "Ganjil".to_string(),
+        },
+        accounts: vec![
+            UserAccount {
+                id: 1,
+                username: "admin-demo".to_string(),
+                display_name: "Administrator Demo".to_string(),
+                role: Role::Admin,
+                aktif: true,
+            },
+            UserAccount {
+                id: 2,
+                username: "mahasiswa-demo".to_string(),
+                display_name: "Mahasiswa Demo KP".to_string(),
+                role: Role::Mahasiswa,
+                aktif: true,
+            },
+            UserAccount {
+                id: 3,
+                username: "tamu-demo".to_string(),
+                display_name: "Pengunjung Demo".to_string(),
+                role: Role::Tamu,
+                aktif: true,
+            },
+        ],
+        logbooks: vec![
+            LogbookEntry {
+                id: 101,
+                minggu: 1,
+                tanggal: "2026-12-21".to_string(),
+                jam_mulai: "08:00".to_string(),
+                jam_selesai: "16:30".to_string(),
+                kegiatan: "Orientasi lingkungan kerja, pengenalan alur repositori internal, dan setup workstation lokal.".to_string(),
+                sesuai_matkul: true,
+                matkul_terkait: "Rekayasa Perangkat Lunak".to_string(),
+                pernyataan_kebenaran: true,
+                status_simpan: LogbookStatus::Terverifikasi,
+                file_progres: None,
+                file_foto: Some("m1_orientasi.jpg".to_string()),
+            },
+            LogbookEntry {
+                id: 102,
+                minggu: 1,
+                tanggal: "2026-12-22".to_string(),
+                jam_mulai: "08:15".to_string(),
+                jam_selesai: "16:45".to_string(),
+                kegiatan: "Studi arsitektur modul monitoring layanan dan penyusunan daftar kebutuhan fungsional.".to_string(),
+                sesuai_matkul: true,
+                matkul_terkait: "Jaringan Komputer".to_string(),
+                pernyataan_kebenaran: true,
+                status_simpan: LogbookStatus::Tersimpan,
+                file_progres: None,
+                file_foto: None,
+            },
+            LogbookEntry {
+                id: 103,
+                minggu: 1,
+                tanggal: "2026-12-23".to_string(),
+                jam_mulai: "08:00".to_string(),
+                jam_selesai: "17:00".to_string(),
+                kegiatan: "Pembuatan prototipe skema JSON untuk pencatatan aktivitas harian dan pengujian validasi input.".to_string(),
+                sesuai_matkul: true,
+                matkul_terkait: "Basis Data".to_string(),
+                pernyataan_kebenaran: true,
+                status_simpan: LogbookStatus::Tersimpan,
+                file_progres: Some("progres_minggu_1.pdf".to_string()),
+                file_foto: Some("m1_diskusi.jpg".to_string()),
+            },
+            LogbookEntry {
+                id: 104,
+                minggu: 1,
+                tanggal: "2026-12-24".to_string(),
+                jam_mulai: "09:00".to_string(),
+                jam_selesai: "15:30".to_string(),
+                kegiatan: "Diskusi internal bersama mentor lapangan mengenai format laporan mingguan dan standar kode.".to_string(),
+                sesuai_matkul: false,
+                matkul_terkait: String::new(),
+                pernyataan_kebenaran: true,
+                status_simpan: LogbookStatus::Draf,
+                file_progres: None,
+                file_foto: None,
+            },
+            LogbookEntry {
+                id: 105,
+                minggu: 2,
+                tanggal: "2026-12-28".to_string(),
+                jam_mulai: "08:00".to_string(),
+                jam_selesai: "16:30".to_string(),
+                kegiatan: "Implementasi antarmuka ringkasan awal dan verifikasi tampilan monokrom pada resolusi desktop.".to_string(),
+                sesuai_matkul: true,
+                matkul_terkait: "Interaksi Manusia dan Komputer".to_string(),
+                pernyataan_kebenaran: true,
+                status_simpan: LogbookStatus::Tersimpan,
+                file_progres: Some("progres_minggu_2.pdf".to_string()),
+                file_foto: Some("m2_ui_review.jpg".to_string()),
+            },
+            LogbookEntry {
+                id: 106,
+                minggu: 2,
+                tanggal: "2026-12-30".to_string(),
+                jam_mulai: "08:00".to_string(),
+                jam_selesai: "12:00".to_string(),
+                kegiatan: "Evaluasi mingguan bersama tim pengembang dan perbaikan catatan validasi formulir.".to_string(),
+                sesuai_matkul: true,
+                matkul_terkait: "Rekayasa Perangkat Lunak".to_string(),
+                pernyataan_kebenaran: true,
+                status_simpan: LogbookStatus::PerluRevisi,
+                file_progres: None,
+                file_foto: None,
+            },
+        ],
+        documents: vec![
+            DocumentRecord {
+                id: 201,
+                minggu: 1,
+                tanggal_upload: "2026-12-23".to_string(),
+                kind: DocumentKind::ProgresPdf,
+                file_name: "progres_minggu_1.pdf".to_string(),
+                file_path: "demo/progres_minggu_1.pdf".to_string(),
+                size_bytes: 428_000,
+            },
+            DocumentRecord {
+                id: 202,
+                minggu: 1,
+                tanggal_upload: "2026-12-21".to_string(),
+                kind: DocumentKind::FotoJpg,
+                file_name: "m1_orientasi.jpg".to_string(),
+                file_path: "demo/m1_orientasi.jpg".to_string(),
+                size_bytes: 284_500,
+            },
+            DocumentRecord {
+                id: 203,
+                minggu: 1,
+                tanggal_upload: "2026-12-23".to_string(),
+                kind: DocumentKind::FotoJpg,
+                file_name: "m1_diskusi.jpg".to_string(),
+                file_path: "demo/m1_diskusi.jpg".to_string(),
+                size_bytes: 312_000,
+            },
+            DocumentRecord {
+                id: 204,
+                minggu: 2,
+                tanggal_upload: "2026-12-28".to_string(),
+                kind: DocumentKind::ProgresPdf,
+                file_name: "progres_minggu_2.pdf".to_string(),
+                file_path: "demo/progres_minggu_2.pdf".to_string(),
+                size_bytes: 512_400,
+            },
+            DocumentRecord {
+                id: 205,
+                minggu: 2,
+                tanggal_upload: "2026-12-28".to_string(),
+                kind: DocumentKind::FotoJpg,
+                file_name: "m2_ui_review.jpg".to_string(),
+                file_path: "demo/m2_ui_review.jpg".to_string(),
+                size_bytes: 245_100,
+            },
+        ],
+        notes: vec![
+            SupervisorNote {
+                id: 301,
+                minggu: 1,
+                tanggal: "2026-12-24".to_string(),
+                source: SupervisorSource::Pens,
+                author: "Dosen Pembimbing Contoh".to_string(),
+                isi: "Pastikan deskripsi kegiatan teknis dilengkapi capaian terukur dan kaitkan dengan mata kuliah yang relevan.".to_string(),
+            },
+            SupervisorNote {
+                id: 302,
+                minggu: 1,
+                tanggal: "2026-12-24".to_string(),
+                source: SupervisorSource::Perusahaan,
+                author: "Mentor Lapangan Demo".to_string(),
+                isi: "Adaptasi tim baik. Minggu depan fokus pada penyusunan tabel rekap dan validasi aturan input.".to_string(),
+            },
+            SupervisorNote {
+                id: 303,
+                minggu: 2,
+                tanggal: "2026-12-30".to_string(),
+                source: SupervisorSource::Perusahaan,
+                author: "Mentor Lapangan Demo".to_string(),
+                isi: "Tambahkan ringkasan hasil uji coba pada entri tanggal 30 Desember sebelum penutupan minggu 2.".to_string(),
+            },
+        ],
+        activities: vec![
+            ActivityRecord {
+                id: 401,
+                waktu: "2026-12-30 08:45".to_string(),
+                aktor: "Mentor Lapangan Demo".to_string(),
+                aksi: "Catatan pembimbing".to_string(),
+                detail: "Minggu 2 • Pembimbing Perusahaan".to_string(),
+            },
+            ActivityRecord {
+                id: 402,
+                waktu: "2026-12-28 16:40".to_string(),
+                aktor: "Mahasiswa Demo KP".to_string(),
+                aksi: "Unggah dokumen".to_string(),
+                detail: "progres_minggu_2.pdf (PDF Progres)".to_string(),
+            },
+            ActivityRecord {
+                id: 403,
+                waktu: "2026-12-23 17:05".to_string(),
+                aktor: "Mahasiswa Demo KP".to_string(),
+                aksi: "Simpan logbook".to_string(),
+                detail: "Minggu 1 • 2026-12-23".to_string(),
+            },
+            ActivityRecord {
+                id: 404,
+                waktu: "2026-12-21 16:35".to_string(),
+                aktor: "Dosen Pembimbing Contoh".to_string(),
+                aksi: "Verifikasi logbook".to_string(),
+                detail: "Minggu 1 • 2026-12-21".to_string(),
+            },
+        ],
+        next_id: 500,
+    }
+}
