@@ -2,13 +2,24 @@ use crate::theme;
 use eframe::egui::{self, Margin, Sense, Stroke, Vec2, epaint::Shadow};
 
 pub fn chevron(ui: &mut egui::Ui, kanan: bool, aktif: bool) -> bool {
-    let sense = if aktif { Sense::click() } else { Sense::hover() };
+    let sense = if aktif {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(28.0), sense);
-    let t = ui.ctx().animate_bool_with_time(resp.id, aktif && resp.hovered(), 0.15);
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(resp.id, aktif && resp.hovered(), 0.15);
     let c = rect.center();
-    let warna = if aktif { theme::text() } else { theme::border_strong() };
+    let warna = if aktif {
+        theme::text()
+    } else {
+        theme::border_strong()
+    };
     if t > 0.0 {
-        ui.painter().circle_filled(c, 14.0 * t, theme::surface_hover());
+        ui.painter()
+            .circle_filled(c, 14.0 * t, theme::surface_hover());
     }
     let d = if kanan { 1.0 } else { -1.0 };
     for y in [-5.0, 5.0] {
@@ -50,8 +61,13 @@ pub fn week_bubble(ui: &mut egui::Ui, minggu: &mut u32, total: u32) {
                 g.weak_bg_fill = egui::Color32::TRANSPARENT;
                 g.bg_stroke = Stroke::NONE;
             }
-            ui.add(egui::DragValue::new(minggu).range(1..=total).speed(0.05).prefix("Minggu "))
-                .on_hover_text("Klik, ketik nomor, lalu Enter");
+            ui.add(
+                egui::DragValue::new(minggu)
+                    .range(1..=total)
+                    .speed(0.05)
+                    .prefix("Minggu "),
+            )
+            .on_hover_text("Klik, ketik nomor, lalu Enter");
         })
         .response;
     if chevron(ui, false, *minggu > 1) {
@@ -62,10 +78,12 @@ pub fn week_bubble(ui: &mut egui::Ui, minggu: &mut u32, total: u32) {
 }
 
 fn dua_digit(ui: &mut egui::Ui, v: &mut u32, maks: u32) {
-    ui.add(egui::DragValue::new(v)
-        .range(0..=maks)
-        .speed(0.1)
-        .custom_formatter(|n, _| format!("{:02}", n as u32)));
+    ui.add(
+        egui::DragValue::new(v)
+            .range(0..=maks)
+            .speed(0.1)
+            .custom_formatter(|n, _| format!("{:02}", n as u32)),
+    );
 }
 
 pub fn jam(ui: &mut egui::Ui, nilai: &mut (u32, u32)) {
@@ -75,8 +93,20 @@ pub fn jam(ui: &mut egui::Ui, nilai: &mut (u32, u32)) {
     dua_digit(ui, &mut nilai.1, 59);
 }
 
-const BULAN: [&str; 12] = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli",
-    "Agustus", "September", "Oktober", "November", "Desember"];
+const BULAN: [&str; 12] = [
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember",
+];
 
 #[derive(Clone, Copy)]
 pub struct Tanggal {
@@ -111,7 +141,11 @@ impl Tanggal {
 
     fn kolom_awal(&self) -> u32 {
         let t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-        let y = if self.bulan < 3 { self.tahun - 1 } else { self.tahun };
+        let y = if self.bulan < 3 {
+            self.tahun - 1
+        } else {
+            self.tahun
+        };
         let minggu0 = (y + y / 4 - y / 100 + y / 400 + t[self.bulan as usize - 1] + 1) % 7;
         ((minggu0 + 6) % 7) as u32
     }
@@ -125,7 +159,12 @@ impl Tanggal {
 }
 
 pub fn kalender(ui: &mut egui::Ui, tgl: &mut Tanggal, buka: &mut bool) {
-    let label = format!("{} {} {}", tgl.hari, BULAN[tgl.bulan as usize - 1], tgl.tahun);
+    let label = format!(
+        "{} {} {}",
+        tgl.hari,
+        BULAN[tgl.bulan as usize - 1],
+        tgl.tahun
+    );
     if theme::secondary_button(ui, &label).clicked() {
         *buka = !*buka;
     }
@@ -141,34 +180,46 @@ pub fn kalender(ui: &mut egui::Ui, tgl: &mut Tanggal, buka: &mut bool) {
             tgl.geser_bulan(1);
         }
     });
-    egui::Grid::new("kalender").spacing([4.0, 4.0]).show(ui, |ui| {
-        for h in ["Sn", "Sl", "Rb", "Km", "Jm", "Sb", "Mg"] {
-            ui.label(h);
-        }
-        ui.end_row();
-        let awal = tgl.kolom_awal();
-        for _ in 0..awal {
-            ui.label("");
-        }
-        for h in 1..=tgl.jumlah_hari() {
-            if ui.selectable_label(tgl.hari == h, format!("{h:2}")).clicked() {
-                tgl.hari = h;
-                *buka = false;
+    egui::Grid::new("kalender")
+        .spacing([4.0, 4.0])
+        .show(ui, |ui| {
+            for h in ["Sn", "Sl", "Rb", "Km", "Jm", "Sb", "Mg"] {
+                ui.label(h);
             }
-            if (awal + h) % 7 == 0 {
-                ui.end_row();
+            ui.end_row();
+            let awal = tgl.kolom_awal();
+            for _ in 0..awal {
+                ui.label("");
             }
-        }
-    });
+            for h in 1..=tgl.jumlah_hari() {
+                if ui
+                    .selectable_label(tgl.hari == h, format!("{h:2}"))
+                    .clicked()
+                {
+                    tgl.hari = h;
+                    *buka = false;
+                }
+                if (awal + h) % 7 == 0 {
+                    ui.end_row();
+                }
+            }
+        });
 }
 
 pub fn pop(ui: &mut egui::Ui, urutan: usize, umur: Option<f32>, isi: impl FnOnce(&mut egui::Ui)) {
-    let t = umur.map_or(1.0, |u| ((u - urutan.min(8) as f32 * 0.06) / 0.7).clamp(0.0, 1.0));
-    let e = if t >= 1.0 { 1.0 } else { 1.0 - (-8.0 * t).exp() * (14.0 * t).cos() };
+    let t = umur.map_or(1.0, |u| {
+        ((u - urutan.min(8) as f32 * 0.06) / 0.7).clamp(0.0, 1.0)
+    });
+    let e = if t >= 1.0 {
+        1.0
+    } else {
+        1.0 - (-8.0 * t).exp() * (14.0 * t).cos()
+    };
     let skala = 0.82 + 0.18 * e;
 
     let id = ui.id().with(("pop", urutan));
-    let pusat = ui.data(|d| d.get_temp::<egui::Rect>(id))
+    let pusat = ui
+        .data(|d| d.get_temp::<egui::Rect>(id))
         .map_or(ui.cursor().min, |r| r.center());
     let geser = pusat.to_vec2() * (1.0 - skala) + egui::vec2(0.0, (1.0 - e) * 36.0);
 

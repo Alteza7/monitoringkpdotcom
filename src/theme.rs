@@ -28,31 +28,73 @@ pub fn shade(v: u8) -> Color32 {
     pick(v, 255 - v)
 }
 
-pub fn bg() -> Color32 { pick(0x0a, 0xf2) }
-pub fn sidebar_bg() -> Color32 { pick(0x0e, 0xfa) }
-pub fn surface_top() -> Color32 { pick(0x14, 0xff) }
-pub fn surface_bottom() -> Color32 { pick(0x1c, 0xf6) }
-pub fn surface_elevated() -> Color32 { pick(0x20, 0xfc) }
-pub fn surface_hover() -> Color32 { pick(0x26, 0xe8) }
-pub fn border() -> Color32 { pick(0x2a, 0xda) }
-pub fn border_strong() -> Color32 { pick(0x40, 0xb4) }
-pub fn text() -> Color32 { pick(0xf5, 0x12) }
-pub fn muted() -> Color32 { pick(0x8a, 0x58) }
-pub fn dim() -> Color32 { pick(0x5c, 0x80) }
-pub fn dot_grid() -> Color32 { pick(0x1b, 0xdc) }
-pub fn window_dot_1() -> Color32 { pick(0x3a, 0xc8) }
-pub fn window_dot_2() -> Color32 { pick(0x4c, 0xb4) }
-pub fn window_dot_3() -> Color32 { pick(0x5e, 0xa0) }
+pub fn bg() -> Color32 {
+    pick(0x0a, 0xf2)
+}
+pub fn sidebar_bg() -> Color32 {
+    pick(0x0e, 0xfa)
+}
+pub fn surface_top() -> Color32 {
+    pick(0x14, 0xff)
+}
+pub fn surface_bottom() -> Color32 {
+    pick(0x1c, 0xf6)
+}
+pub fn surface_elevated() -> Color32 {
+    pick(0x20, 0xfc)
+}
+pub fn surface_hover() -> Color32 {
+    pick(0x26, 0xe8)
+}
+pub fn border() -> Color32 {
+    pick(0x2a, 0xda)
+}
+pub fn border_strong() -> Color32 {
+    pick(0x40, 0xb4)
+}
+pub fn text() -> Color32 {
+    pick(0xf5, 0x12)
+}
+pub fn muted() -> Color32 {
+    pick(0x8a, 0x58)
+}
+pub fn dim() -> Color32 {
+    pick(0x5c, 0x80)
+}
+pub fn dot_grid() -> Color32 {
+    pick(0x1b, 0xdc)
+}
+pub fn window_dot_1() -> Color32 {
+    pick(0x3a, 0xc8)
+}
+pub fn window_dot_2() -> Color32 {
+    pick(0x4c, 0xb4)
+}
+pub fn window_dot_3() -> Color32 {
+    pick(0x5e, 0xa0)
+}
 
 pub const CARD_RADIUS: u8 = 12;
 pub const CONTROL_RADIUS: u8 = 8;
 
 pub fn apply_theme(ctx: &egui::Context) {
-    ctx.set_theme(if is_light() { egui::Theme::Light } else { egui::Theme::Dark });
+    ctx.set_theme(if is_light() {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    });
     sync_title_bar(ctx, 0);
-    let theme = if is_light() { egui::Theme::Light } else { egui::Theme::Dark };
+    let theme = if is_light() {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    };
     let mut style = (*ctx.style_of(theme)).clone();
-    let mut visuals = if is_light() { egui::Visuals::light() } else { egui::Visuals::dark() };
+    let mut visuals = if is_light() {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
 
     visuals.dark_mode = !is_light();
     visuals.override_text_color = Some(text());
@@ -117,7 +159,9 @@ pub fn draw_dot_grid(painter: &Painter, rect: Rect) {
     // Satu mesh yang disimpan, hanya dibuat ulang jika ukuran atau tema berubah
     let id = egui::Id::new("dot_grid");
     let warna = dot_grid();
-    let lama = painter.ctx().data(|d| d.get_temp::<(Rect, Color32, Arc<Mesh>)>(id));
+    let lama = painter
+        .ctx()
+        .data(|d| d.get_temp::<(Rect, Color32, Arc<Mesh>)>(id));
     let mesh = match lama {
         Some((r, w, m)) if r == rect && w == warna => m,
         _ => {
@@ -134,7 +178,9 @@ pub fn draw_dot_grid(painter: &Painter, rect: Rect) {
                 y += spacing;
             }
             let mesh = Arc::new(mesh);
-            painter.ctx().data_mut(|d| d.insert_temp(id, (rect, warna, mesh.clone())));
+            painter
+                .ctx()
+                .data_mut(|d| d.insert_temp(id, (rect, warna, mesh.clone())));
             mesh
         }
     };
@@ -144,7 +190,12 @@ pub fn draw_dot_grid(painter: &Painter, rect: Rect) {
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let lerp = |u: u8, v: u8| (u as f32 + (v as f32 - u as f32) * t).round() as u8;
-    Color32::from_rgba_unmultiplied(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()), lerp(a.a(), b.a()))
+    Color32::from_rgba_unmultiplied(
+        lerp(a.r(), b.r()),
+        lerp(a.g(), b.g()),
+        lerp(a.b(), b.b()),
+        lerp(a.a(), b.a()),
+    )
 }
 
 pub fn paint_window_dots(ui: &mut egui::Ui) {
@@ -185,7 +236,10 @@ pub fn window_card<R>(
             let sep_rect = ui.available_rect_before_wrap();
             let y = sep_rect.top();
             ui.painter().line_segment(
-                [Pos2::new(sep_rect.left(), y), Pos2::new(sep_rect.right(), y)],
+                [
+                    Pos2::new(sep_rect.left(), y),
+                    Pos2::new(sep_rect.right(), y),
+                ],
                 Stroke::new(1.0, shade(0x22)),
             );
             ui.add_space(10.0);
@@ -195,8 +249,15 @@ pub fn window_card<R>(
     let card_rect = inner.response.rect;
     let painter = ui.painter().clone();
     let mut bg_shapes = Vec::new();
-    let r = (CARD_RADIUS as f32).min(card_rect.width() * 0.5).min(card_rect.height() * 0.5);
-    bg_shapes.push(build_gradient_mesh_shape(card_rect, r, surface_top(), surface_bottom()));
+    let r = (CARD_RADIUS as f32)
+        .min(card_rect.width() * 0.5)
+        .min(card_rect.height() * 0.5);
+    bg_shapes.push(build_gradient_mesh_shape(
+        card_rect,
+        r,
+        surface_top(),
+        surface_bottom(),
+    ));
     bg_shapes.push(Shape::rect_stroke(
         card_rect,
         CornerRadius::same(CARD_RADIUS),
@@ -213,9 +274,17 @@ fn build_gradient_mesh_shape(rect: Rect, r: f32, top: Color32, bottom: Color32) 
     let mut points = Vec::with_capacity((segments + 1) * 4);
     let corners = [
         (Pos2::new(rect.right() - r, rect.top() + r), -FRAC_PI_2, 0.0),
-        (Pos2::new(rect.right() - r, rect.bottom() - r), 0.0, FRAC_PI_2),
+        (
+            Pos2::new(rect.right() - r, rect.bottom() - r),
+            0.0,
+            FRAC_PI_2,
+        ),
         (Pos2::new(rect.left() + r, rect.bottom() - r), FRAC_PI_2, PI),
-        (Pos2::new(rect.left() + r, rect.top() + r), PI, 3.0 * FRAC_PI_2),
+        (
+            Pos2::new(rect.left() + r, rect.top() + r),
+            PI,
+            3.0 * FRAC_PI_2,
+        ),
     ];
     for (center, start_a, end_a) in corners {
         for i in 0..=segments {
@@ -312,15 +381,26 @@ pub fn progress_bar(ui: &mut egui::Ui, fraction: f32, height: f32) {
 
 pub fn theme_switch(ui: &mut egui::Ui) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(60.0, 30.0), Sense::click());
-    let hint = if is_light() { "Ganti ke mode gelap" } else { "Ganti ke mode terang" };
-    let resp = resp.on_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hint = if is_light() {
+        "Ganti ke mode gelap"
+    } else {
+        "Ganti ke mode terang"
+    };
+    let resp = resp
+        .on_hover_text(hint)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.clicked() {
         toggle(ui.ctx());
     }
     let t = ui.ctx().animate_bool_with_time(resp.id, !is_light(), 0.2);
     let painter = ui.painter();
     painter.rect_filled(rect, 15, surface_hover());
-    painter.rect_stroke(rect, 15, Stroke::new(1.0, border_strong()), StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        15,
+        Stroke::new(1.0, border_strong()),
+        StrokeKind::Inside,
+    );
 
     let left = Pos2::new(rect.left() + 15.0, rect.center().y);
     let right = Pos2::new(rect.right() - 15.0, rect.center().y);
@@ -334,7 +414,11 @@ pub fn theme_switch(ui: &mut egui::Ui) {
         let dir = Vec2::new(angle.cos(), angle.sin());
         painter.line_segment([left + dir * 5.5, left + dir * 8.0], Stroke::new(1.4, sun));
     }
-    let (moon, behind) = if is_light() { (muted(), surface_hover()) } else { (bg(), text()) };
+    let (moon, behind) = if is_light() {
+        (muted(), surface_hover())
+    } else {
+        (bg(), text())
+    };
     painter.circle_filled(right, 6.5, moon);
     painter.circle_filled(right + Vec2::new(3.5, -2.5), 5.5, behind);
 }
@@ -360,9 +444,11 @@ pub fn paint_fade(ctx: &egui::Context) {
 /// jadi pada frame ke-3 dikirim tema kebalikannya dulu.
 pub fn sync_title_bar(ctx: &egui::Context, frame: u8) {
     let terang = is_light() != (frame == 3);
-    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(
-        if terang { egui::SystemTheme::Light } else { egui::SystemTheme::Dark },
-    ));
+    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if terang {
+        egui::SystemTheme::Light
+    } else {
+        egui::SystemTheme::Dark
+    }));
     ctx.request_repaint();
 }
 
@@ -387,7 +473,13 @@ impl Zoom {
             .and_then(|s| s.trim().parse::<f32>().ok())
             .filter(|z| z.is_finite())
             .map_or(ZOOM_AWAL, |z| z.clamp(ZOOM_MIN, ZOOM_MAKS));
-        Self { target, nilai: 0.0, laju: 0.0, tersimpan: target, diubah: -10.0 }
+        Self {
+            target,
+            nilai: 0.0,
+            laju: 0.0,
+            tersimpan: target,
+            diubah: -10.0,
+        }
     }
 
     pub fn atur(&mut self, ctx: &egui::Context) {
@@ -403,9 +495,10 @@ impl Zoom {
             )
         });
 
-        // Batas atas mengikuti ukuran jendela supaya tata letak tidak bertabrakan
         let jendela = ctx.content_rect().size() * ctx.zoom_factor();
-        let maks = (jendela.x / 800.0).min(jendela.y / 480.0).clamp(1.0, ZOOM_MAKS);
+        let maks = (jendela.x / 800.0)
+            .min(jendela.y / 480.0)
+            .clamp(1.0, ZOOM_MAKS);
 
         let mut faktor = roda;
         if besar {
@@ -427,7 +520,6 @@ impl Zoom {
         if self.nilai == 0.0 {
             self.nilai = tujuan;
         }
-        // Pegas: sedikit melewati tujuan lalu kembali
         self.laju += ((tujuan - self.nilai) * 240.0 - self.laju * 22.0) * dt;
         self.nilai += self.laju * dt;
         if (tujuan - self.nilai).abs() < 0.002 && self.laju.abs() < 0.02 {
@@ -436,8 +528,11 @@ impl Zoom {
         } else {
             ctx.request_repaint();
         }
-        // Dibulatkan per 2% supaya huruf tidak dirender ulang untuk setiap nilai antara
-        let pakai = if self.nilai == tujuan { tujuan } else { (self.nilai * 50.0).round() / 50.0 };
+        let pakai = if self.nilai == tujuan {
+            tujuan
+        } else {
+            (self.nilai * 50.0).round() / 50.0
+        };
         if (ctx.zoom_factor() - pakai).abs() > 0.0005 {
             ctx.set_zoom_factor(pakai);
         }
@@ -455,10 +550,17 @@ impl Zoom {
 
     /// Gelembung persentase di bawah layar.
     fn label(&self, ctx: &egui::Context, maks: f32, terang: f32) {
-        let mentok = if self.target >= maks - 0.001 { " (maks)" } else { "" };
+        let mentok = if self.target >= maks - 0.001 {
+            " (maks)"
+        } else {
+            ""
+        };
         let teks = format!("{:.0}%{mentok}", self.nilai * 100.0);
         let layar = ctx.content_rect();
-        let mut p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("zoom_label")));
+        let mut p = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            egui::Id::new("zoom_label"),
+        ));
         p.set_opacity(terang);
         let huruf = egui::FontId::proportional(14.0);
         let isi = p.layout_no_wrap(teks, huruf, text());
@@ -467,7 +569,12 @@ impl Zoom {
             isi.size() + Vec2::new(32.0, 16.0),
         );
         p.rect_filled(kotak, 99, surface_top());
-        p.rect_stroke(kotak, 99, Stroke::new(1.0, border_strong()), StrokeKind::Inside);
+        p.rect_stroke(
+            kotak,
+            99,
+            Stroke::new(1.0, border_strong()),
+            StrokeKind::Inside,
+        );
         p.galley(kotak.center() - isi.size() * 0.5, isi, text());
     }
 }

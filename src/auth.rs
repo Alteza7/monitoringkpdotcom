@@ -43,30 +43,43 @@ pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm) -> Option<Session> 
                     Vec2::splat(60.0),
                 );
                 ui.painter().rect_filled(badge, 16, theme::text());
-                ui.painter().text(badge.center(), Align2::CENTER_CENTER, "KP",
-                    FontId::proportional(24.0), theme::bg());
-                // Maskot cukup 30 fps, dan berhenti saat jendela tidak aktif
+                ui.painter().text(
+                    badge.center(),
+                    Align2::CENTER_CENTER,
+                    "KP",
+                    FontId::proportional(24.0),
+                    theme::bg(),
+                );
                 if ui.input(|i| i.focused) {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(33));
                 }
             });
             pop(ui, 1, umur, |ui| {
                 ui.label(RichText::new("Halo! Masuk dulu yuk").size(22.0).strong());
-                ui.label(RichText::new("Akun online.mis.pens.ac.id").size(12.0).color(theme::muted()));
+                ui.label(
+                    RichText::new("Akun online.mis.pens.ac.id")
+                        .size(12.0)
+                        .color(theme::muted()),
+                );
             });
             ui.add_space(8.0);
             pop(ui, 2, umur, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut form.username)
-                    .hint_text("Email / NetID")
-                    .desired_width(f32::INFINITY)
-                    .margin(egui::Margin::symmetric(10, 8)));
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.username)
+                        .hint_text("Email / NetID")
+                        .desired_width(f32::INFINITY)
+                        .margin(egui::Margin::symmetric(10, 8)),
+                );
             });
             pop(ui, 3, umur, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut form.password)
-                    .password(true)
-                    .hint_text("Password")
-                    .desired_width(f32::INFINITY)
-                    .margin(egui::Margin::symmetric(10, 8)));
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.password)
+                        .password(true)
+                        .hint_text("Password")
+                        .desired_width(f32::INFINITY)
+                        .margin(egui::Margin::symmetric(10, 8)),
+                );
             });
             let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
             pop(ui, 4, umur, |ui| {
@@ -90,11 +103,13 @@ pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm) -> Option<Session> 
                 if let Some(msg) = &form.error {
                     ui.label(RichText::new(msg).size(12.0));
                 }
-                ui.label(RichText::new("Mode demo: login belum diverifikasi ke server.")
-                    .size(10.5).color(theme::dim()));
+                ui.label(
+                    RichText::new("Mode demo: login belum diverifikasi ke server.")
+                        .size(10.5)
+                        .color(theme::dim()),
+                );
             });
         });
     });
     result
 }
-
