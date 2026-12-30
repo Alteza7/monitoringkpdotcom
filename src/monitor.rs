@@ -323,6 +323,12 @@ impl Monitor {
 
     pub fn show(&mut self, ui: &mut egui::Ui, repos: [&MockRepository; 2]) -> bool {
         let mut keluar = false;
+        if self.muncul.is_none() {
+            self.muncul = Some(ui.input(|i| i.time));
+            self.lebar = 0.0;
+            self.laju = 0.0;
+            ui.ctx().request_repaint();
+        }
         let bar = egui::Frame::new()
             .fill(theme::sidebar_bg())
             .inner_margin(Margin::symmetric(20, 10));
@@ -547,6 +553,9 @@ impl Monitor {
             if tab.clicked() {
                 self.target = self.lebar_buka;
             }
+        }
+        if keluar {
+            self.muncul = None;
         }
         keluar
     }

@@ -18,8 +18,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Monitoring KP")
             .with_inner_size([1220.0, 760.0])
-            .with_min_inner_size([920.0, 620.0])
-            .with_maximized(true),
+            .with_min_inner_size([920.0, 620.0]),
         ..Default::default()
     };
 

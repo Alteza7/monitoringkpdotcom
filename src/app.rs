@@ -531,7 +531,11 @@ impl eframe::App for App {
         self.zoom.atur(ui.ctx());
         if self.frame_awal < 10 {
             self.frame_awal += 1;
-            theme::sync_title_bar(ui.ctx(), self.frame_awal);
+            theme::sync_title_bar(ui.ctx());
+            if self.frame_awal == 3 {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            }
         }
         let (now, active) = ui.input(|i| (i.time, !i.events.is_empty()));
         let limit = f64::from(self.session.timeout_minutes) * 60.0;
