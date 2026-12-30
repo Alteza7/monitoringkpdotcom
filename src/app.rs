@@ -61,6 +61,7 @@ pub struct App {
     tampilan: Option<(NavSection, u32)>,
     muncul: f64,
     umur: Option<f32>,
+    zoom: theme::Zoom,
 }
 
 impl App {
@@ -85,6 +86,7 @@ impl App {
             tampilan: None,
             muncul: 0.0,
             umur: None,
+            zoom: theme::Zoom::load(),
         }
     }
 
@@ -359,6 +361,7 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.zoom.atur(ui.ctx());
         if self.frame_awal < 10 {
             self.frame_awal += 1;
             theme::sync_title_bar(ui.ctx(), self.frame_awal);

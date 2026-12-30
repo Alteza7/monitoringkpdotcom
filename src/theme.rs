@@ -352,3 +352,107 @@ pub fn sync_title_bar(ctx: &egui::Context, frame: u8) {
     ));
     ctx.request_repaint();
 }
+
+const ZOOM_FILE: &str = "data/zoom.txt";
+const ZOOM_AWAL: f32 = 1.25;
+const ZOOM_MIN: f32 = 0.8;
+const ZOOM_MAKS: f32 = 2.2;
+
+/// Ukuran seluruh GUI: Ctrl+scroll, Ctrl +/-, dan Ctrl+0 untuk kembali ke awal.
+pub struct Zoom {
+    target: f32,
+    nilai: f32,
+    laju: f32,
+    tersimpan: f32,
+    diubah: f64,
+}
+
+impl Zoom {
+    pub fn load() -> Self {
+        let target = std::fs::read_to_string(ZOOM_FILE)
+            .ok()
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .filter(|z| z.is_finite())
+            .map_or(ZOOM_AWAL, |z| z.clamp(ZOOM_MIN, ZOOM_MAKS));
+        Self { target, nilai: 0.0, laju: 0.0, tersimpan: target, diubah: -10.0 }
+    }
+
+    pub fn atur(&mut self, ctx: &egui::Context) {
+        let (now, dt, roda, besar, kecil, awal) = ctx.input(|i| {
+            let ctrl = i.modifiers.command;
+            (
+                i.time,
+                i.stable_dt.min(1.0 / 30.0),
+                i.zoom_delta(),
+                ctrl && (i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals)),
+                ctrl && i.key_pressed(egui::Key::Minus),
+                ctrl && i.key_pressed(egui::Key::Num0),
+            )
+        });
+
+        // Batas atas mengikuti ukuran jendela supaya tata letak tidak bertabrakan
+        let jendela = ctx.content_rect().size() * ctx.zoom_factor();
+        let maks = (jendela.x / 800.0).min(jendela.y / 480.0).clamp(1.0, ZOOM_MAKS);
+
+        let mut faktor = roda;
+        if besar {
+            faktor *= 1.1;
+        }
+        if kecil {
+            faktor /= 1.1;
+        }
+        if faktor != 1.0 {
+            self.target = (self.target.min(maks) * faktor).clamp(ZOOM_MIN, maks);
+            self.diubah = now;
+        }
+        if awal {
+            self.target = ZOOM_AWAL;
+            self.diubah = now;
+        }
+
+        let tujuan = self.target.min(maks);
+        if self.nilai == 0.0 {
+            self.nilai = tujuan;
+        }
+        // Pegas: sedikit melewati tujuan lalu kembali
+        self.laju += ((tujuan - self.nilai) * 240.0 - self.laju * 22.0) * dt;
+        self.nilai += self.laju * dt;
+        if (tujuan - self.nilai).abs() < 0.002 && self.laju.abs() < 0.02 {
+            self.nilai = tujuan;
+            self.laju = 0.0;
+        } else {
+            ctx.request_repaint();
+        }
+        if (ctx.zoom_factor() - self.nilai).abs() > 0.0005 {
+            ctx.set_zoom_factor(self.nilai);
+        }
+
+        let umur = (now - self.diubah) as f32;
+        if umur < 1.2 {
+            self.label(ctx, maks, ((1.2 - umur) / 0.3).min(1.0));
+            ctx.request_repaint();
+        } else if self.target != self.tersimpan {
+            let _ = std::fs::create_dir_all("data")
+                .and_then(|_| std::fs::write(ZOOM_FILE, self.target.to_string()));
+            self.tersimpan = self.target;
+        }
+    }
+
+    /// Gelembung persentase di bawah layar.
+    fn label(&self, ctx: &egui::Context, maks: f32, terang: f32) {
+        let mentok = if self.target >= maks - 0.001 { " (maks)" } else { "" };
+        let teks = format!("{:.0}%{mentok}", self.nilai * 100.0);
+        let layar = ctx.content_rect();
+        let mut p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("zoom_label")));
+        p.set_opacity(terang);
+        let huruf = egui::FontId::proportional(14.0);
+        let isi = p.layout_no_wrap(teks, huruf, text());
+        let kotak = Rect::from_center_size(
+            Pos2::new(layar.center().x, layar.bottom() - 42.0),
+            isi.size() + Vec2::new(32.0, 16.0),
+        );
+        p.rect_filled(kotak, 99, surface_top());
+        p.rect_stroke(kotak, 99, Stroke::new(1.0, border_strong()), StrokeKind::Inside);
+        p.galley(kotak.center() - isi.size() * 0.5, isi, text());
+    }
+}

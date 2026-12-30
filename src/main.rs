@@ -16,7 +16,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Monitoring KP")
             .with_inner_size([1220.0, 760.0])
-            .with_min_inner_size([920.0, 620.0]),
+            .with_min_inner_size([920.0, 620.0])
+            .with_maximized(true),
         ..Default::default()
     };
 
@@ -26,6 +27,7 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             chat::pasang_font_tebal(&cc.egui_ctx);
             theme::apply_theme(&cc.egui_ctx);
+            cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
             Ok(Box::new(app::App::new()))
         }),
     )
