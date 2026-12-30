@@ -7,7 +7,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-static LIGHT: AtomicBool = AtomicBool::new(true);
+static LIGHT: AtomicBool = AtomicBool::new(false);
 
 pub fn is_light() -> bool {
     LIGHT.load(Ordering::Relaxed)
