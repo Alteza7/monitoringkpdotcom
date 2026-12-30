@@ -4,76 +4,101 @@ use eframe::egui::{
     epaint::{Mesh, Vertex},
 };
 use std::f32::consts::{FRAC_PI_2, PI};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // Strict monochrome palette: black, white, gray, and gradients only.
-pub const BG: Color32 = Color32::from_rgb(0x0a, 0x0a, 0x0a);
-pub const SIDEBAR_BG: Color32 = Color32::from_rgb(0x0e, 0x0e, 0x0e);
-pub const SURFACE_TOP: Color32 = Color32::from_rgb(0x14, 0x14, 0x14);
-pub const SURFACE_BOTTOM: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
-pub const SURFACE_ELEVATED: Color32 = Color32::from_rgb(0x20, 0x20, 0x20);
-pub const SURFACE_HOVER: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
-pub const BORDER: Color32 = Color32::from_rgb(0x2a, 0x2a, 0x2a);
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(0x40, 0x40, 0x40);
-pub const TEXT: Color32 = Color32::from_rgb(0xf5, 0xf5, 0xf5);
-pub const MUTED: Color32 = Color32::from_rgb(0x8a, 0x8a, 0x8a);
-pub const DIM: Color32 = Color32::from_rgb(0x5c, 0x5c, 0x5c);
-pub const DOT_GRID: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1b);
-pub const WINDOW_DOT_1: Color32 = Color32::from_rgb(0x3a, 0x3a, 0x3a);
-pub const WINDOW_DOT_2: Color32 = Color32::from_rgb(0x4c, 0x4c, 0x4c);
-pub const WINDOW_DOT_3: Color32 = Color32::from_rgb(0x5e, 0x5e, 0x5e);
+static LIGHT: AtomicBool = AtomicBool::new(true);
+
+pub fn is_light() -> bool {
+    LIGHT.load(Ordering::Relaxed)
+}
+
+pub fn toggle(ctx: &egui::Context) {
+    // Simpan warna latar lama untuk transisi memudar
+    let start = (ctx.input(|i| i.time), bg());
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("theme_fade"), start));
+    LIGHT.store(!is_light(), Ordering::Relaxed);
+    apply_theme(ctx);
+}
+
+fn pick(dark: u8, light: u8) -> Color32 {
+    Color32::from_gray(if is_light() { light } else { dark })
+}
+
+/// Abu-abu tambahan: otomatis dibalik pada mode terang.
+pub fn shade(v: u8) -> Color32 {
+    pick(v, 255 - v)
+}
+
+pub fn bg() -> Color32 { pick(0x0a, 0xf2) }
+pub fn sidebar_bg() -> Color32 { pick(0x0e, 0xfa) }
+pub fn surface_top() -> Color32 { pick(0x14, 0xff) }
+pub fn surface_bottom() -> Color32 { pick(0x1c, 0xf6) }
+pub fn surface_elevated() -> Color32 { pick(0x20, 0xfc) }
+pub fn surface_hover() -> Color32 { pick(0x26, 0xe8) }
+pub fn border() -> Color32 { pick(0x2a, 0xda) }
+pub fn border_strong() -> Color32 { pick(0x40, 0xb4) }
+pub fn text() -> Color32 { pick(0xf5, 0x12) }
+pub fn muted() -> Color32 { pick(0x8a, 0x58) }
+pub fn dim() -> Color32 { pick(0x5c, 0x80) }
+pub fn dot_grid() -> Color32 { pick(0x1b, 0xdc) }
+pub fn window_dot_1() -> Color32 { pick(0x3a, 0xc8) }
+pub fn window_dot_2() -> Color32 { pick(0x4c, 0xb4) }
+pub fn window_dot_3() -> Color32 { pick(0x5e, 0xa0) }
 
 pub const CARD_RADIUS: u8 = 12;
 pub const CONTROL_RADIUS: u8 = 8;
 
 /// Apply the monochrome dark theme globally to the egui context.
 pub fn apply_theme(ctx: &egui::Context) {
+    ctx.set_theme(if is_light() { egui::Theme::Light } else { egui::Theme::Dark });
     let mut style = (*ctx.global_style()).clone();
-    let mut visuals = egui::Visuals::dark();
+    let mut visuals = if is_light() { egui::Visuals::light() } else { egui::Visuals::dark() };
 
-    visuals.dark_mode = true;
-    visuals.override_text_color = Some(TEXT);
-    visuals.panel_fill = BG;
-    visuals.window_fill = SURFACE_TOP;
-    visuals.faint_bg_color = Color32::from_rgb(0x18, 0x18, 0x18);
-    visuals.extreme_bg_color = BG;
-    visuals.window_stroke = Stroke::new(1.0, BORDER);
+    visuals.dark_mode = !is_light();
+    visuals.override_text_color = Some(text());
+    visuals.panel_fill = bg();
+    visuals.window_fill = surface_top();
+    visuals.faint_bg_color = shade(0x18);
+    visuals.extreme_bg_color = bg();
+    visuals.window_stroke = Stroke::new(1.0, border());
     visuals.window_corner_radius = CornerRadius::same(CARD_RADIUS);
     visuals.menu_corner_radius = CornerRadius::same(CONTROL_RADIUS);
-    visuals.hyperlink_color = TEXT;
-    visuals.warn_fg_color = TEXT;
-    visuals.error_fg_color = TEXT;
+    visuals.hyperlink_color = text();
+    visuals.warn_fg_color = text();
+    visuals.error_fg_color = text();
 
-    visuals.selection.bg_fill = Color32::from_rgb(0x34, 0x34, 0x34);
-    visuals.selection.stroke = Stroke::new(1.0, TEXT);
+    visuals.selection.bg_fill = shade(0x34);
+    visuals.selection.stroke = Stroke::new(1.0, text());
 
-    visuals.widgets.noninteractive.bg_fill = SURFACE_TOP;
-    visuals.widgets.noninteractive.weak_bg_fill = SURFACE_TOP;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, MUTED);
+    visuals.widgets.noninteractive.bg_fill = surface_top();
+    visuals.widgets.noninteractive.weak_bg_fill = surface_top();
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, border());
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, muted());
     visuals.widgets.noninteractive.corner_radius = CornerRadius::same(CONTROL_RADIUS);
 
-    visuals.widgets.inactive.bg_fill = SURFACE_BOTTOM;
-    visuals.widgets.inactive.weak_bg_fill = SURFACE_BOTTOM;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    visuals.widgets.inactive.bg_fill = surface_bottom();
+    visuals.widgets.inactive.weak_bg_fill = surface_bottom();
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, border());
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, text());
     visuals.widgets.inactive.corner_radius = CornerRadius::same(CONTROL_RADIUS);
 
-    visuals.widgets.hovered.bg_fill = SURFACE_HOVER;
-    visuals.widgets.hovered.weak_bg_fill = SURFACE_HOVER;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
+    visuals.widgets.hovered.bg_fill = surface_hover();
+    visuals.widgets.hovered.weak_bg_fill = surface_hover();
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, border_strong());
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, text());
     visuals.widgets.hovered.corner_radius = CornerRadius::same(CONTROL_RADIUS);
 
-    visuals.widgets.active.bg_fill = Color32::from_rgb(0x30, 0x30, 0x30);
-    visuals.widgets.active.weak_bg_fill = Color32::from_rgb(0x30, 0x30, 0x30);
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0, MUTED);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
+    visuals.widgets.active.bg_fill = shade(0x30);
+    visuals.widgets.active.weak_bg_fill = shade(0x30);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, muted());
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0, text());
     visuals.widgets.active.corner_radius = CornerRadius::same(CONTROL_RADIUS);
 
-    visuals.widgets.open.bg_fill = SURFACE_ELEVATED;
-    visuals.widgets.open.weak_bg_fill = SURFACE_ELEVATED;
-    visuals.widgets.open.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
-    visuals.widgets.open.fg_stroke = Stroke::new(1.0, TEXT);
+    visuals.widgets.open.bg_fill = surface_elevated();
+    visuals.widgets.open.weak_bg_fill = surface_elevated();
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0, border_strong());
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0, text());
     visuals.widgets.open.corner_radius = CornerRadius::same(CONTROL_RADIUS);
 
     style.visuals = visuals;
@@ -99,7 +124,7 @@ pub fn draw_dot_grid(painter: &Painter, rect: Rect) {
     while y < rect.bottom() {
         let mut x = start_x;
         while x < rect.right() {
-            painter.circle_filled(Pos2::new(x, y), 1.0, DOT_GRID);
+            painter.circle_filled(Pos2::new(x, y), 1.0, dot_grid());
             x += spacing;
         }
         y += spacing;
@@ -120,7 +145,7 @@ pub fn paint_window_dots(ui: &mut egui::Ui) {
     let painter = ui.painter();
     let cy = rect.center().y;
     let r = 3.5;
-    let colors = [WINDOW_DOT_1, WINDOW_DOT_2, WINDOW_DOT_3];
+    let colors = [window_dot_1(), window_dot_2(), window_dot_3()];
     for (idx, color) in colors.into_iter().enumerate() {
         let cx = rect.left() + r + idx as f32 * 12.0;
         painter.circle_filled(Pos2::new(cx, cy), r, color);
@@ -143,10 +168,10 @@ pub fn window_card<R>(
             ui.horizontal(|ui| {
                 paint_window_dots(ui);
                 ui.add_space(6.0);
-                ui.label(RichText::new(title).size(12.5).color(MUTED).strong());
+                ui.label(RichText::new(title).size(12.5).color(muted()).strong());
                 if let Some(meta) = right_meta {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(meta).size(11.5).color(DIM));
+                        ui.label(RichText::new(meta).size(11.5).color(dim()));
                     });
                 }
             });
@@ -155,7 +180,7 @@ pub fn window_card<R>(
             let y = sep_rect.top();
             ui.painter().line_segment(
                 [Pos2::new(sep_rect.left(), y), Pos2::new(sep_rect.right(), y)],
-                Stroke::new(1.0, Color32::from_rgb(0x22, 0x22, 0x22)),
+                Stroke::new(1.0, shade(0x22)),
             );
             ui.add_space(10.0);
             add_contents(ui)
@@ -166,11 +191,11 @@ pub fn window_card<R>(
     // Paint background into the reserved slot behind the content
     let mut bg_shapes = Vec::new();
     let r = (CARD_RADIUS as f32).min(card_rect.width() * 0.5).min(card_rect.height() * 0.5);
-    bg_shapes.push(build_gradient_mesh_shape(card_rect, r, SURFACE_TOP, SURFACE_BOTTOM));
+    bg_shapes.push(build_gradient_mesh_shape(card_rect, r, surface_top(), surface_bottom()));
     bg_shapes.push(Shape::rect_stroke(
         card_rect,
         CornerRadius::same(CARD_RADIUS),
-        Stroke::new(1.0, BORDER),
+        Stroke::new(1.0, border()),
         StrokeKind::Inside,
     ));
     painter.set(bg_idx, Shape::Vec(bg_shapes));
@@ -226,18 +251,18 @@ fn build_gradient_mesh_shape(rect: Rect, r: f32, top: Color32, bottom: Color32) 
 /// Compact KPI stat card in mini-window style.
 pub fn stat_card(ui: &mut egui::Ui, label: &str, value: &str, subtitle: &str, icon: &str) {
     window_card(ui, label, Some(icon), |ui| {
-        ui.label(RichText::new(value).size(30.0).strong().color(TEXT));
+        ui.label(RichText::new(value).size(30.0).strong().color(text()));
         ui.add_space(2.0);
-        ui.label(RichText::new(subtitle).size(11.5).color(MUTED));
+        ui.label(RichText::new(subtitle).size(11.5).color(muted()));
     });
 }
 
 /// Primary button: solid white fill (#f5f5f5) with black text (#0a0a0a).
 pub fn primary_button(ui: &mut egui::Ui, label: &str) -> Response {
-    let text = RichText::new(label).size(13.0).strong().color(BG);
-    let btn = egui::Button::new(text)
-        .fill(TEXT)
-        .stroke(Stroke::new(1.0, TEXT))
+    let rich = RichText::new(label).size(13.0).strong().color(bg());
+    let btn = egui::Button::new(rich)
+        .fill(text())
+        .stroke(Stroke::new(1.0, text()))
         .corner_radius(CornerRadius::same(CONTROL_RADIUS))
         .min_size(Vec2::new(0.0, 32.0));
     ui.add(btn)
@@ -245,10 +270,10 @@ pub fn primary_button(ui: &mut egui::Ui, label: &str) -> Response {
 
 /// Secondary button: dark bordered monochrome button.
 pub fn secondary_button(ui: &mut egui::Ui, label: &str) -> Response {
-    let text = RichText::new(label).size(12.5).color(TEXT);
-    let btn = egui::Button::new(text)
-        .fill(SURFACE_BOTTOM)
-        .stroke(Stroke::new(1.0, BORDER))
+    let rich = RichText::new(label).size(12.5).color(text());
+    let btn = egui::Button::new(rich)
+        .fill(surface_bottom())
+        .stroke(Stroke::new(1.0, border()))
         .corner_radius(CornerRadius::same(CONTROL_RADIUS))
         .min_size(Vec2::new(0.0, 30.0));
     ui.add(btn)
@@ -257,15 +282,15 @@ pub fn secondary_button(ui: &mut egui::Ui, label: &str) -> Response {
 /// Monochrome status pill differentiated strictly by icon + label.
 pub fn status_badge(ui: &mut egui::Ui, icon: &str, label: &str) {
     egui::Frame::new()
-        .fill(Color32::from_rgb(0x1f, 0x1f, 0x1f))
-        .stroke(Stroke::new(1.0, BORDER_STRONG))
+        .fill(shade(0x1f))
+        .stroke(Stroke::new(1.0, border_strong()))
         .corner_radius(CornerRadius::same(99))
         .inner_margin(Margin::symmetric(8, 3))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(RichText::new(icon).size(11.0).color(TEXT));
-                ui.label(RichText::new(label).size(11.0).color(TEXT));
+                ui.label(RichText::new(icon).size(11.0).color(text()));
+                ui.label(RichText::new(label).size(11.0).color(text()));
             });
         });
 }
@@ -277,10 +302,60 @@ pub fn progress_bar(ui: &mut egui::Ui, fraction: f32, height: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let painter = ui.painter();
     let radius = CornerRadius::same((height * 0.5).round() as u8);
-    painter.rect_filled(rect, radius, Color32::from_rgb(0x22, 0x22, 0x22));
-    painter.rect_stroke(rect, radius, Stroke::new(1.0, BORDER), StrokeKind::Inside);
+    painter.rect_filled(rect, radius, shade(0x22));
+    painter.rect_stroke(rect, radius, Stroke::new(1.0, border()), StrokeKind::Inside);
     if frac > 0.0 {
         let filled = Rect::from_min_size(rect.min, Vec2::new(rect.width() * frac, rect.height()));
-        painter.rect_filled(filled, radius, TEXT);
+        painter.rect_filled(filled, radius, text());
     }
+}
+
+/// Toggle geser: matahari = terang, bulan = gelap. Digambar langsung tanpa emoji.
+pub fn theme_switch(ui: &mut egui::Ui) {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(60.0, 30.0), Sense::click());
+    let hint = if is_light() { "Ganti ke mode gelap" } else { "Ganti ke mode terang" };
+    let resp = resp.on_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.clicked() {
+        toggle(ui.ctx());
+    }
+    // 0 = terang (knob di kiri), 1 = gelap (knob di kanan)
+    let t = ui.ctx().animate_bool_with_time(resp.id, !is_light(), 0.2);
+    let painter = ui.painter();
+    painter.rect_filled(rect, 15, surface_hover());
+    painter.rect_stroke(rect, 15, Stroke::new(1.0, border_strong()), StrokeKind::Inside);
+
+    let left = Pos2::new(rect.left() + 15.0, rect.center().y);
+    let right = Pos2::new(rect.right() - 15.0, rect.center().y);
+    let knob = Pos2::new(left.x + (right.x - left.x) * t, left.y);
+    painter.circle_filled(knob, 12.0, text());
+
+    // Ikon di atas knob memakai warna latar, yang lain redup
+    let sun = if is_light() { bg() } else { muted() };
+    painter.circle_filled(left, 3.5, sun);
+    for i in 0..8 {
+        let angle = i as f32 * PI / 4.0;
+        let dir = Vec2::new(angle.cos(), angle.sin());
+        painter.line_segment([left + dir * 5.5, left + dir * 8.0], Stroke::new(1.4, sun));
+    }
+    let (moon, behind) = if is_light() { (muted(), surface_hover()) } else { (bg(), text()) };
+    painter.circle_filled(right, 6.5, moon);
+    painter.circle_filled(right + Vec2::new(3.5, -2.5), 5.5, behind);
+}
+
+/// Lapisan warna tema lama yang memudar. Panggil paling akhir tiap frame.
+pub fn paint_fade(ctx: &egui::Context) {
+    const DURATION: f32 = 0.45;
+    let id = egui::Id::new("theme_fade");
+    let Some((start, old)) = ctx.data(|d| d.get_temp::<(f64, Color32)>(id)) else {
+        return;
+    };
+    let t = ((ctx.input(|i| i.time) - start) as f32 / DURATION).clamp(0.0, 1.0);
+    if t >= 1.0 {
+        ctx.data_mut(|d| d.remove::<(f64, Color32)>(id));
+        return;
+    }
+    let eased = t * t * (3.0 - 2.0 * t);
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id))
+        .rect_filled(ctx.content_rect(), 0, old.gamma_multiply(1.0 - eased));
+    ctx.request_repaint();
 }

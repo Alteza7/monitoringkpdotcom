@@ -83,7 +83,7 @@ impl App {
         let keys = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3,
                     egui::Key::Num4, egui::Key::Num5, egui::Key::Num6];
         let frame = egui::Frame::new()
-            .fill(theme::SIDEBAR_BG)
+            .fill(theme::sidebar_bg())
             .inner_margin(Margin::symmetric(16, 10));
         egui::Panel::top("kp_tabs").frame(frame).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -95,9 +95,9 @@ impl App {
                         self.active_section = section;
                     }
                     let selected = self.active_section == section;
-                    let color = if selected { theme::BG } else { theme::TEXT };
+                    let color = if selected { theme::bg() } else { theme::text() };
                     let btn = egui::Button::new(RichText::new(section.label()).size(13.5).color(color))
-                        .fill(if selected { theme::TEXT } else { Color32::TRANSPARENT })
+                        .fill(if selected { theme::text() } else { Color32::TRANSPARENT })
                         .corner_radius(egui::CornerRadius::same(99))
                         .min_size(Vec2::new(78.0, 34.0));
                     if ui.add(btn).clicked() {
@@ -109,6 +109,8 @@ impl App {
                     if theme::secondary_button(ui, "Keluar").on_hover_text(who).clicked() {
                         self.logout();
                     }
+                    ui.add_space(8.0);
+                    theme::theme_switch(ui);
                     ui.add_space(12.0);
                     if ui.add_enabled(self.active_week < total_weeks, egui::Button::new(">")).clicked() {
                         self.active_week += 1;
@@ -125,7 +127,7 @@ impl App {
     fn render_notice(&mut self, ui: &mut egui::Ui) {
         if let Some(msg) = self.notice.clone() {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(msg).size(12.0).color(theme::MUTED));
+                ui.label(RichText::new(msg).size(12.0).color(theme::muted()));
                 if ui.small_button("Tutup").clicked() {
                     self.notice = None;
                 }
@@ -176,7 +178,7 @@ impl App {
         theme::window_card(ui, "Riwayat aktivitas", None, |ui| {
             for a in self.repo.activities().iter().take(8) {
                 ui.label(format!("{}: {}", a.aksi, a.detail));
-                ui.label(RichText::new(&a.waktu).size(10.5).color(theme::DIM));
+                ui.label(RichText::new(&a.waktu).size(10.5).color(theme::dim()));
             }
         });
     }
@@ -203,28 +205,28 @@ impl App {
                 ui.label(
                     RichText::new("Aturan aktif pada modul validasi: PDF progres maks 1 MB (minimal 1x seminggu), foto JPG/JPEG maks 500 KB.")
                         .size(12.0)
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
                 ui.add_space(10.0);
 
                 if docs.is_empty() {
-                    ui.label(RichText::new("Belum ada dokumen pada minggu ini.").color(theme::DIM));
+                    ui.label(RichText::new("Belum ada dokumen pada minggu ini.").color(theme::dim()));
                     return;
                 }
 
                 for doc in docs {
                     egui::Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(1.0, theme::BORDER))
+                        .fill(theme::surface_top())
+                        .stroke(Stroke::new(1.0, theme::border()))
                         .corner_radius(egui::CornerRadius::same(8))
                         .inner_margin(Margin::symmetric(12, 10))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 theme::status_badge(ui, doc.kind.icon(), doc.kind.label());
-                                ui.label(RichText::new(&doc.file_name).size(12.5).strong().color(theme::TEXT));
+                                ui.label(RichText::new(&doc.file_name).size(12.5).strong().color(theme::text()));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let kb = doc.size_bytes as f32 / 1024.0;
-                                    ui.label(RichText::new(format!("{kb:.0} KB • {}", doc.tanggal_upload)).size(11.0).color(theme::MUTED));
+                                    ui.label(RichText::new(format!("{kb:.0} KB • {}", doc.tanggal_upload)).size(11.0).color(theme::muted()));
                                 });
                             });
                         });
@@ -254,26 +256,26 @@ impl App {
             Some("Tahap 3: Tambah & Riwayat"),
             |ui| {
                 if notes.is_empty() {
-                    ui.label(RichText::new("Belum ada catatan pembimbing pada minggu ini.").color(theme::DIM));
+                    ui.label(RichText::new("Belum ada catatan pembimbing pada minggu ini.").color(theme::dim()));
                     return;
                 }
                 for note in notes {
                     egui::Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(1.0, theme::BORDER))
+                        .fill(theme::surface_top())
+                        .stroke(Stroke::new(1.0, theme::border()))
                         .corner_radius(egui::CornerRadius::same(8))
                         .inner_margin(Margin::symmetric(12, 10))
                         .show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 theme::status_badge(ui, "▪", note.source.label());
-                                ui.label(RichText::new(&note.author).size(12.0).strong().color(theme::TEXT));
+                                ui.label(RichText::new(&note.author).size(12.0).strong().color(theme::text()));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(RichText::new(&note.tanggal).size(11.0).color(theme::DIM));
+                                    ui.label(RichText::new(&note.tanggal).size(11.0).color(theme::dim()));
                                 });
                             });
                             ui.add_space(6.0);
-                            ui.label(RichText::new(&note.isi).size(12.0).color(theme::MUTED));
+                            ui.label(RichText::new(&note.isi).size(12.0).color(theme::muted()));
                         });
                     ui.add_space(8.0);
                 }
@@ -289,13 +291,13 @@ impl App {
                 ui.label(
                     RichText::new("Sesi ini tidak punya hak akses Admin.")
                         .size(12.5)
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new("Login akun (mock), sesi + timeout, dan manajemen role akan dibangun pada Tahap 4.")
                         .size(11.5)
-                        .color(theme::DIM),
+                        .color(theme::dim()),
                 );
             });
             return;
@@ -305,8 +307,8 @@ impl App {
             for acc in self.repo.accounts() {
                 ui.horizontal(|ui| {
                     theme::status_badge(ui, acc.role.icon(), acc.role.label());
-                    ui.label(RichText::new(&acc.display_name).color(theme::TEXT));
-                    ui.label(RichText::new(format!("({})", acc.username)).color(theme::DIM));
+                    ui.label(RichText::new(&acc.display_name).color(theme::text()));
+                    ui.label(RichText::new(format!("({})", acc.username)).color(theme::dim()));
                 });
             }
         });
@@ -346,7 +348,7 @@ impl eframe::App for App {
         }
 
         let central_frame = egui::Frame::new()
-            .fill(theme::BG)
+            .fill(theme::bg())
             .inner_margin(Margin::symmetric(24, 20));
 
         egui::CentralPanel::default()
@@ -374,18 +376,20 @@ impl eframe::App for App {
                         });
                     });
             });
+
+        theme::paint_fade(ui.ctx());
     }
 }
 
 fn info_row(ui: &mut egui::Ui, label: &str, value: &str) {
-    ui.label(RichText::new(label).size(11.5).color(theme::DIM));
-    ui.label(RichText::new(value).size(12.0).color(theme::TEXT));
+    ui.label(RichText::new(label).size(11.5).color(theme::dim()));
+    ui.label(RichText::new(value).size(12.0).color(theme::text()));
     ui.end_row();
 }
 
 fn render_rekap_table(ui: &mut egui::Ui, entries: &[LogbookEntry]) {
     if entries.is_empty() {
-        ui.label(RichText::new("Belum ada entri logbook pada periode ini.").size(12.0).color(theme::DIM));
+        ui.label(RichText::new("Belum ada entri logbook pada periode ini.").size(12.0).color(theme::dim()));
         return;
     }
 
@@ -406,7 +410,7 @@ fn render_rekap_table(ui: &mut egui::Ui, entries: &[LogbookEntry]) {
                     "Status",
                 ];
                 for header in headers {
-                    ui.label(RichText::new(header).size(11.5).strong().color(theme::MUTED));
+                    ui.label(RichText::new(header).size(11.5).strong().color(theme::muted()));
                 }
                 ui.end_row();
 
@@ -418,34 +422,34 @@ fn render_rekap_table(ui: &mut egui::Ui, entries: &[LogbookEntry]) {
                             Vec2::new(row_rect.width(), 1.0),
                         ),
                         egui::CornerRadius::ZERO,
-                        Stroke::new(0.5, Color32::from_rgb(0x23, 0x23, 0x23)),
+                        Stroke::new(0.5, theme::shade(0x23)),
                         StrokeKind::Inside,
                     );
 
-                    ui.label(RichText::new(format!("{}", idx + 1)).size(12.0).color(theme::DIM));
-                    ui.label(RichText::new(&entry.tanggal).size(12.0).color(theme::TEXT));
+                    ui.label(RichText::new(format!("{}", idx + 1)).size(12.0).color(theme::dim()));
+                    ui.label(RichText::new(&entry.tanggal).size(12.0).color(theme::text()));
                     ui.label(
                         RichText::new(format!("{}-{}", entry.jam_mulai, entry.jam_selesai))
                             .size(11.5)
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     );
                     let snippet = truncate_chars(&entry.kegiatan, 56);
-                    ui.label(RichText::new(snippet).size(12.0).color(theme::TEXT));
+                    ui.label(RichText::new(snippet).size(12.0).color(theme::text()));
                     let matkul = if entry.sesuai_matkul {
                         entry.matkul_terkait.as_str()
                     } else {
                         "—"
                     };
-                    ui.label(RichText::new(matkul).size(11.5).color(theme::MUTED));
+                    ui.label(RichText::new(matkul).size(11.5).color(theme::muted()));
                     ui.label(
                         RichText::new(entry.file_progres.as_deref().unwrap_or("—"))
                             .size(11.5)
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     );
                     ui.label(
                         RichText::new(entry.file_foto.as_deref().unwrap_or("—"))
                             .size(11.5)
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     );
                     theme::status_badge(
                         ui,

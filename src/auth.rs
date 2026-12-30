@@ -26,7 +26,7 @@ fn authenticate(username: &str, password: &str) -> Result<Session, String> {
 /// Layar login. Mengembalikan Some(session) jika pengguna berhasil masuk.
 pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm) -> Option<Session> {
     let mut result = None;
-    let frame = egui::Frame::new().fill(theme::BG);
+    let frame = egui::Frame::new().fill(theme::bg());
     egui::CentralPanel::default().frame(frame).show(ui, |ui| {
         theme::draw_dot_grid(ui.painter(), ui.max_rect());
         ui.add_space((ui.available_height() * 0.5 - 210.0).max(16.0));
@@ -39,13 +39,13 @@ pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm) -> Option<Session> 
                 rect.center() + Vec2::new(0.0, (t * 2.5).sin() * 5.0),
                 Vec2::splat(60.0),
             );
-            ui.painter().rect_filled(badge, 16, theme::TEXT);
+            ui.painter().rect_filled(badge, 16, theme::text());
             ui.painter().text(badge.center(), Align2::CENTER_CENTER, "KP",
-                FontId::proportional(24.0), theme::BG);
+                FontId::proportional(24.0), theme::bg());
             ui.ctx().request_repaint();
 
             ui.label(RichText::new("Halo! Masuk dulu yuk").size(22.0).strong());
-            ui.label(RichText::new("Akun online.mis.pens.ac.id").size(12.0).color(theme::MUTED));
+            ui.label(RichText::new("Akun online.mis.pens.ac.id").size(12.0).color(theme::muted()));
             ui.add_space(8.0);
             ui.add(egui::TextEdit::singleline(&mut form.username)
                 .hint_text("Email / NetID")
@@ -75,9 +75,8 @@ pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm) -> Option<Session> 
                 ui.label(RichText::new(msg).size(12.0));
             }
             ui.label(RichText::new("Mode demo: login belum diverifikasi ke server.")
-                .size(10.5).color(theme::DIM));
+                .size(10.5).color(theme::dim()));
         });
     });
     result
 }
-
