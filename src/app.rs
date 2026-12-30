@@ -1,5 +1,7 @@
+use crate::auth::{self, LoginForm};
 use crate::models::{DocumentKind, LogbookEntry, Session};
 use crate::repository::{LogbookRepository, MockRepository};
+use crate::form::LogbookForm;
 use crate::theme;
 use eframe::egui::{self, Color32, Margin, RichText, Stroke, StrokeKind, Vec2};
 
@@ -8,46 +10,44 @@ const MOCK_DB_PATH: &str = "data/mock_db.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NavSection {
-    Ringkas,
+    Beranda,
     Logbook,
     Dokumen,
     Catatan,
+    Profil,
     Admin,
 }
 
 impl NavSection {
-    const ALL: [NavSection; 5] = [
-        NavSection::Ringkas,
+    const ALL: [NavSection; 6] = [
+        NavSection::Beranda,
         NavSection::Logbook,
         NavSection::Dokumen,
         NavSection::Catatan,
+        NavSection::Profil,
         NavSection::Admin,
     ];
 
     fn label(self) -> &'static str {
         match self {
-            NavSection::Ringkas => "Ringkas",
+            NavSection::Beranda => "Beranda",
             NavSection::Logbook => "Logbook",
             NavSection::Dokumen => "Dokumen",
             NavSection::Catatan => "Catatan",
+            NavSection::Profil => "Profil",
             NavSection::Admin => "Admin",
         }
     }
 
-    fn subtitle(self) -> &'static str {
-        match self {
-            NavSection::Ringkas => "Rekap mingguan, kelengkapan, dan aktivitas terbaru",
-            NavSection::Logbook => "Daftar entri harian (form tambah/edit di Tahap 2)",
-            NavSection::Dokumen => "Arsip PDF progres dan foto kegiatan (upload di Tahap 3)",
-            NavSection::Catatan => "Catatan pembimbing PENS & perusahaan (form di Tahap 3)",
-            NavSection::Admin => "Manajemen hak akses & sesi (khusus Admin, Tahap 4)",
-        }
-    }
 }
 
 pub struct App {
     repo: MockRepository,
     session: Session,
+    logged_in: bool,
+    login: LoginForm,
+    form: LogbookForm,
+    last_activity: f64,
     active_section: NavSection,
     active_week: u32,
     notice: Option<String>,
@@ -60,362 +60,124 @@ impl App {
         Self {
             repo,
             session: Session::guest(),
-            active_section: NavSection::Ringkas,
+            logged_in: false,
+            login: LoginForm::default(),
+            form: LogbookForm::new(DEMO_TODAY),
+            last_activity: 0.0,
+            active_section: NavSection::Beranda,
             active_week: 1,
             notice,
         }
     }
 
-    fn render_sidebar(&mut self, ui: &mut egui::Ui) {
-        let sidebar_frame = egui::Frame::new()
+    fn logout(&mut self) {
+        self.logged_in = false;
+        self.session = Session::guest();
+        self.active_section = NavSection::Beranda;
+        self.notice = None;
+        self.form = LogbookForm::new(DEMO_TODAY);
+    }
+
+    fn render_tabs(&mut self, ui: &mut egui::Ui, total_weeks: u32) {
+        // Ctrl+1 sampai Ctrl+6 untuk pindah halaman
+        let keys = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3,
+                    egui::Key::Num4, egui::Key::Num5, egui::Key::Num6];
+        let frame = egui::Frame::new()
             .fill(theme::SIDEBAR_BG)
-            .stroke(Stroke::new(1.0, theme::BORDER))
-            .inner_margin(Margin::symmetric(14, 18));
-
-        egui::Panel::left("kp_sidebar")
-            .exact_size(204.0)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(sidebar_frame)
-            .show(ui, |ui| {
-                // Brand header: KP
-                ui.horizontal(|ui| {
-                    egui::Frame::new()
-                        .fill(theme::TEXT)
-                        .corner_radius(egui::CornerRadius::same(8))
-                        .inner_margin(Margin::symmetric(9, 5))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new("KP").size(14.0).strong().color(theme::BG));
-                        });
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.label(RichText::new("Monitoring KP").size(13.5).strong().color(theme::TEXT));
-                        ui.label(RichText::new("Desktop • Monokrom").size(10.5).color(theme::MUTED));
-                    });
-                });
-
-                ui.add_space(20.0);
-                ui.label(RichText::new("MENU").size(10.5).color(theme::DIM).strong());
-                ui.add_space(4.0);
-
-                for section in NavSection::ALL {
+            .inner_margin(Margin::symmetric(16, 10));
+        egui::Panel::top("kp_tabs").frame(frame).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (section, key) in NavSection::ALL.into_iter().zip(keys) {
+                    if section == NavSection::Admin && !self.session.can_access_admin() {
+                        continue;
+                    }
+                    if ui.input(|i| i.modifiers.command && i.key_pressed(key)) {
+                        self.active_section = section;
+                    }
                     let selected = self.active_section == section;
-                    let prefix = if selected { "> " } else { "  " };
-                    let suffix = if section == NavSection::Admin && !self.session.can_access_admin() {
-                        " [x]"
-                    } else {
-                        ""
-                    };
-                    let text_color = if selected { theme::TEXT } else { theme::MUTED };
-                    let bg_fill = if selected {
-                        theme::SURFACE_BOTTOM
-                    } else {
-                        Color32::TRANSPARENT
-                    };
-                    let border = if selected {
-                        Stroke::new(1.0, theme::BORDER_STRONG)
-                    } else {
-                        Stroke::NONE
-                    };
-
-                    let btn = egui::Button::new(
-                        RichText::new(format!("{prefix}{}{suffix}", section.label()))
-                            .size(13.0)
-                            .strong()
-                            .color(text_color),
-                    )
-                    .fill(bg_fill)
-                    .stroke(border)
-                    .corner_radius(egui::CornerRadius::same(theme::CONTROL_RADIUS))
-                    .min_size(Vec2::new(ui.available_width(), 34.0));
-
+                    let color = if selected { theme::BG } else { theme::TEXT };
+                    let btn = egui::Button::new(RichText::new(section.label()).size(13.5).color(color))
+                        .fill(if selected { theme::TEXT } else { Color32::TRANSPARENT })
+                        .corner_radius(egui::CornerRadius::same(99))
+                        .min_size(Vec2::new(78.0, 34.0));
                     if ui.add(btn).clicked() {
                         self.active_section = section;
                     }
                 }
-
-                // Bottom session & identity card inside sidebar
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    egui::Frame::new()
-                        .fill(theme::SURFACE_TOP)
-                        .stroke(Stroke::new(1.0, theme::BORDER))
-                        .corner_radius(egui::CornerRadius::same(10))
-                        .inner_margin(Margin::symmetric(10, 10))
-                        .show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.spacing_mut().item_spacing.y = 3.0;
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} {}",
-                                    self.session.role.icon(),
-                                    self.session.role.label()
-                                ))
-                                .size(11.0)
-                                .strong()
-                                .color(theme::TEXT),
-                            );
-                            ui.label(
-                                RichText::new(&self.session.display_name)
-                                    .size(11.5)
-                                    .color(theme::MUTED),
-                            );
-                            ui.label(
-                                RichText::new(format!(
-                                    "Sesi {} • {} mnt",
-                                    if self.session.active { "Aktif" } else { "Habis" },
-                                    self.session.timeout_minutes
-                                ))
-                                .size(10.5)
-                                .color(theme::DIM),
-                            );
-                            if self.session.is_read_only() {
-                                ui.add_space(2.0);
-                                theme::status_badge(ui, "◇", "Read-Only Demo");
-                            }
-                        });
-
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "TA {} • {}",
-                            self.repo.identitas().tahun_ajaran,
-                            self.repo.identitas().semester
-                        ))
-                        .size(10.5)
-                        .color(theme::DIM),
-                    );
-                });
-            });
-    }
-
-    fn render_top_bar(&mut self, ui: &mut egui::Ui, total_weeks: u32) {
-        let heading = match self.active_section {
-            NavSection::Ringkas => format!("Minggu {}", self.active_week),
-            other => other.label().to_string(),
-        };
-
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(heading).size(24.0).strong().color(theme::TEXT));
-                    ui.add_space(8.0);
-                    if ui
-                        .add_enabled(
-                            self.active_week > 1,
-                            egui::Button::new(RichText::new("<").color(theme::TEXT))
-                                .fill(theme::SURFACE_BOTTOM)
-                                .stroke(Stroke::new(1.0, theme::BORDER))
-                                .corner_radius(egui::CornerRadius::same(6)),
-                        )
-                        .clicked()
-                    {
-                        self.active_week -= 1;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let who = self.session.display_name.clone();
+                    if theme::secondary_button(ui, "Keluar").on_hover_text(who).clicked() {
+                        self.logout();
                     }
-                    ui.label(
-                        RichText::new(format!("M{}/{}", self.active_week, total_weeks))
-                            .size(11.5)
-                            .color(theme::MUTED),
-                    );
-                    if ui
-                        .add_enabled(
-                            self.active_week < total_weeks,
-                            egui::Button::new(RichText::new(">").color(theme::TEXT))
-                                .fill(theme::SURFACE_BOTTOM)
-                                .stroke(Stroke::new(1.0, theme::BORDER))
-                                .corner_radius(egui::CornerRadius::same(6)),
-                        )
-                        .clicked()
-                    {
+                    ui.add_space(12.0);
+                    if ui.add_enabled(self.active_week < total_weeks, egui::Button::new(">")).clicked() {
                         self.active_week += 1;
                     }
-                });
-                ui.label(
-                    RichText::new(self.active_section.subtitle())
-                        .size(12.0)
-                        .color(theme::MUTED),
-                );
-            });
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::primary_button(ui, "+ Logbook").clicked() {
-                    if self.session.is_read_only() {
-                        self.notice = Some(
-                            "Mode Tamu bersifat READ-ONLY. Login mahasiswa tersedia pada Tahap 4."
-                                .to_string(),
-                        );
-                    } else {
-                        self.notice = Some(
-                            "Form tambah logbook beserta validasi penuh dikerjakan pada Tahap 2."
-                                .to_string(),
-                        );
+                    ui.label(format!("Minggu {}", self.active_week));
+                    if ui.add_enabled(self.active_week > 1, egui::Button::new("<")).clicked() {
+                        self.active_week -= 1;
                     }
-                    self.active_section = NavSection::Logbook;
-                }
-                if theme::secondary_button(ui, "Info Data").clicked() {
-                    self.notice = Some(format!(
-                        "Repository aktif: MockRepository ({})",
-                        self.repo.storage_path_label()
-                    ));
-                }
+                });
             });
         });
+    }
 
+    fn render_notice(&mut self, ui: &mut egui::Ui) {
         if let Some(msg) = self.notice.clone() {
-            ui.add_space(10.0);
-            egui::Frame::new()
-                .fill(theme::SURFACE_TOP)
-                .stroke(Stroke::new(1.0, theme::BORDER_STRONG))
-                .corner_radius(egui::CornerRadius::same(8))
-                .inner_margin(Margin::symmetric(12, 7))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("›").color(theme::TEXT).strong());
-                        ui.label(RichText::new(msg).size(11.5).color(theme::MUTED));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new(RichText::new("×").size(12.0).color(theme::MUTED))
-                                        .frame(false),
-                                )
-                                .clicked()
-                            {
-                                self.notice = None;
-                            }
-                        });
-                    });
-                });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(msg).size(12.0).color(theme::MUTED));
+                if ui.small_button("Tutup").clicked() {
+                    self.notice = None;
+                }
+            });
+            ui.add_space(8.0);
         }
     }
 
-    fn render_ringkas(&mut self, ui: &mut egui::Ui) {
-        let summary = self.repo.summary(self.active_week, DEMO_TODAY);
-        let identitas = self.repo.identitas().clone();
-        let week_entries: Vec<LogbookEntry> = self
-            .repo
-            .logbooks_by_week(self.active_week)
-            .into_iter()
-            .cloned()
-            .collect();
-
-        // Row 1: 3 stat cards (Entri, Foto, PDF) matching requested layout
-        ui.columns(3, |cols| {
-            theme::stat_card(
-                &mut cols[0],
-                "Entri",
-                &format!("{}", summary.entri_minggu_ini),
-                &format!(
-                    "Hari ini {}  •  Total {} entri",
-                    summary.entri_hari_ini, summary.total_entri
-                ),
-                "≡",
-            );
-            theme::stat_card(
-                &mut cols[1],
-                "Foto",
-                &format!("{}", summary.foto_minggu_ini),
-                &format!("Total {} file JPG/JPEG (maks 500 KB)", summary.total_foto),
-                "[IMG]",
-            );
-            theme::stat_card(
-                &mut cols[2],
-                "PDF",
-                &format!("{}", summary.pdf_minggu_ini),
-                &format!("Total {} file PDF (min 1x/minggu)", summary.total_pdf),
-                "[PDF]",
-            );
-        });
-
-        ui.add_space(12.0);
-
-        // Row 2: Tabel rekap mini window card
-        theme::window_card(
-            ui,
-            &format!("Tabel Rekap — Minggu {}", self.active_week),
-            Some(&format!("{} entri", week_entries.len())),
-            |ui| {
-                render_rekap_table(ui, &week_entries);
-            },
-        );
-
-        ui.add_space(12.0);
-
-        // Row 3: Kelengkapan & Identitas + Riwayat Aktivitas
-        ui.columns(2, |cols| {
-            theme::window_card(
-                &mut cols[0],
-                "Kelengkapan & Identitas KP",
-                Some("Demo"),
-                |ui| {
-                    let logbook_pct = (summary.kelengkapan_logbook_pct * 100.0).round() as u32;
-                    let dok_pct = (summary.kelengkapan_dokumentasi_pct * 100.0).round() as u32;
-
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Logbook Mingguan").size(12.0).color(theme::MUTED));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(format!("{logbook_pct}%")).size(12.0).strong().color(theme::TEXT));
-                        });
-                    });
-                    theme::progress_bar(ui, summary.kelengkapan_logbook_pct, 8.0);
-                    ui.add_space(8.0);
-
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Dokumentasi Mingguan (PDF + Foto)").size(12.0).color(theme::MUTED));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(format!("{dok_pct}%")).size(12.0).strong().color(theme::TEXT));
-                        });
-                    });
-                    theme::progress_bar(ui, summary.kelengkapan_dokumentasi_pct, 8.0);
-                    ui.add_space(12.0);
-
-                    egui::Grid::new("identitas_grid")
-                        .num_columns(2)
-                        .spacing([14.0, 6.0])
-                        .show(ui, |ui| {
-                            info_row(ui, "Nama", &identitas.nama);
-                            info_row(ui, "NRP", &identitas.nrp);
-                            info_row(ui, "Pembimbing PENS", &identitas.pembimbing_pens);
-                            info_row(ui, "Tempat KP", &identitas.tempat_kp);
-                            info_row(
-                                ui,
-                                "Periode",
-                                &format!("{} s.d. {}", identitas.tanggal_mulai, identitas.tanggal_selesai),
-                            );
-                            info_row(
-                                ui,
-                                "Tahun / Semester",
-                                &format!("{} ({})", identitas.tahun_ajaran, identitas.semester),
-                            );
-                        });
-                },
-            );
-
-            theme::window_card(
-                &mut cols[1],
-                "Riwayat Aktivitas",
-                Some("Terbaru"),
-                |ui| {
-                    for activity in self.repo.activities().iter().take(5) {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("•").color(theme::TEXT));
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&activity.aksi).size(12.0).strong().color(theme::TEXT));
-                                    ui.label(RichText::new("—").size(11.0).color(theme::DIM));
-                                    ui.label(RichText::new(&activity.detail).size(11.5).color(theme::MUTED));
-                                });
-                                ui.label(
-                                    RichText::new(format!("{}  •  {}", activity.waktu, activity.aktor))
-                                        .size(10.5)
-                                        .color(theme::DIM),
-                                );
-                            });
-                        });
-                        ui.add_space(6.0);
+    fn render_beranda(&mut self, ui: &mut egui::Ui) {
+        let week = self.active_week;
+        let read_only = self.session.is_read_only();
+        theme::window_card(ui, "Isi logbook", None, |ui| {
+            if read_only {
+                ui.label("Mode tanpa akun hanya bisa melihat. Klik Keluar untuk login.");
+                return;
+            }
+            if let Some((entry, warnings)) = self.form.show(ui, week) {
+                match self.repo.add_logbook(entry) {
+                    Ok(_) => {
+                        self.form.clear();
+                        self.notice = Some(format!("Logbook tersimpan. {}", warnings.join(" ")));
                     }
-                },
-            );
+                    Err(e) => self.notice = Some(format!("Gagal menyimpan: {e}")),
+                }
+            }
+        });
+        ui.add_space(12.0);
+        let entries: Vec<LogbookEntry> =
+            self.repo.logbooks_by_week(week).into_iter().cloned().collect();
+        theme::window_card(ui, "Entri minggu ini", None, |ui| {
+            render_rekap_table(ui, &entries);
+        });
+    }
+
+    fn render_profil(&mut self, ui: &mut egui::Ui) {
+        let id = self.repo.identitas().clone();
+        theme::window_card(ui, "Identitas KP (data demo)", None, |ui| {
+            egui::Grid::new("identitas_grid").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
+                info_row(ui, "Nama", &id.nama);
+                info_row(ui, "NRP", &id.nrp);
+                info_row(ui, "Pembimbing PENS", &id.pembimbing_pens);
+                info_row(ui, "Tempat KP", &id.tempat_kp);
+                info_row(ui, "Periode", &format!("{} s.d. {}", id.tanggal_mulai, id.tanggal_selesai));
+                info_row(ui, "Tahun / Semester", &format!("{} ({})", id.tahun_ajaran, id.semester));
+            });
+        });
+        ui.add_space(12.0);
+        theme::window_card(ui, "Riwayat aktivitas", None, |ui| {
+            for a in self.repo.activities().iter().take(8) {
+                ui.label(format!("{}: {}", a.aksi, a.detail));
+                ui.label(RichText::new(&a.waktu).size(10.5).color(theme::DIM));
+            }
         });
     }
 
@@ -424,14 +186,8 @@ impl App {
         theme::window_card(
             ui,
             "Daftar Logbook Harian",
-            Some("Tahap 2: Form & CRUD"),
+            None,
             |ui| {
-                ui.label(
-                    RichText::new("Tahap 1 menampilkan data dummy dari MockRepository. Form input (maks 4000 karakter, validasi HH:MM, matkul wajib jika 'Ya', peringatan kata SQL, status simpan, dan hapus dengan konfirmasi) akan diaktifkan pada Tahap 2.")
-                        .size(12.0)
-                        .color(theme::MUTED),
-                );
-                ui.add_space(10.0);
                 render_rekap_table(ui, &entries);
             },
         );
@@ -531,7 +287,7 @@ impl App {
                 theme::status_badge(ui, "[x]", "Khusus Role Admin");
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new("Sesi saat ini adalah Tamu (READ-ONLY) dengan data demo. Mode tamu tidak pernah mendapat akses admin maupun manajemen hak akses.")
+                    RichText::new("Sesi ini tidak punya hak akses Admin.")
                         .size(12.5)
                         .color(theme::MUTED),
                 );
@@ -559,12 +315,35 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Sesi berakhir otomatis jika tidak ada aktivitas
+        let (now, active) = ui.input(|i| (i.time, !i.events.is_empty()));
+        let limit = f64::from(self.session.timeout_minutes) * 60.0;
+        if self.logged_in && now - self.last_activity > limit {
+            self.logout();
+            self.login.error = Some("Sesi habis, silakan masuk lagi.".to_string());
+        }
+        if active {
+            self.last_activity = now;
+        }
+        if !self.logged_in {
+            if let Some(session) = auth::login_screen(ui, &mut self.login) {
+                self.session = session;
+                self.logged_in = true;
+                self.last_activity = now;
+            }
+            return;
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(30));
+
         let total_weeks = self.repo.summary(self.active_week, DEMO_TODAY).total_minggu_kp;
         if self.active_week > total_weeks {
             self.active_week = total_weeks;
         }
 
-        self.render_sidebar(ui);
+        self.render_tabs(ui, total_weeks);
+        if !self.logged_in {
+            return;
+        }
 
         let central_frame = egui::Frame::new()
             .fill(theme::BG)
@@ -580,16 +359,19 @@ impl eframe::App for App {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        self.render_top_bar(ui, total_weeks);
-                        ui.add_space(16.0);
-
+                        // Konten di tengah supaya mata tidak perlu jauh bergeser
+                        let side = ((ui.available_width() - 900.0) * 0.5).clamp(0.0, 127.0) as i8;
+                        egui::Frame::new().inner_margin(Margin::symmetric(side, 0)).show(ui, |ui| {
+                        self.render_notice(ui);
                         match self.active_section {
-                            NavSection::Ringkas => self.render_ringkas(ui),
+                            NavSection::Beranda => self.render_beranda(ui),
                             NavSection::Logbook => self.render_logbook_preview(ui),
                             NavSection::Dokumen => self.render_dokumen_preview(ui),
                             NavSection::Catatan => self.render_catatan_preview(ui),
+                            NavSection::Profil => self.render_profil(ui),
                             NavSection::Admin => self.render_admin_gate(ui),
                         }
+                        });
                     });
             });
     }

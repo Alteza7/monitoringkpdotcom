@@ -1,0 +1,83 @@
+use crate::models::{Role, Session};
+use crate::theme;
+use eframe::egui::{self, Align2, FontId, RichText, Sense, Vec2};
+
+#[derive(Default)]
+pub struct LoginForm {
+    username: String,
+    password: String,
+    pub error: Option<String>,
+}
+
+/// TODO: ganti isi fungsi ini dengan pemanggilan API login.
+/// Sementara: akun apa pun yang terisi diterima sebagai Mahasiswa (tidak pernah Admin).
+fn authenticate(username: &str, password: &str) -> Result<Session, String> {
+    let username = username.trim();
+    if username.is_empty() || password.is_empty() {
+        return Err("Isi username dan password dulu ya.".to_string());
+    }
+    let mut session = Session::guest();
+    session.username = username.to_string();
+    session.display_name = username.to_string();
+    session.role = Role::Mahasiswa;
+    Ok(session)
+}
+
+/// Layar login. Mengembalikan Some(session) jika pengguna berhasil masuk.
+pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm) -> Option<Session> {
+    let mut result = None;
+    let frame = egui::Frame::new().fill(theme::BG);
+    egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+        theme::draw_dot_grid(ui.painter(), ui.max_rect());
+        ui.add_space((ui.available_height() * 0.5 - 210.0).max(16.0));
+        ui.vertical_centered(|ui| {
+            ui.set_max_width(340.0);
+            // Maskot yang mengambang naik turun
+            let t = ui.input(|i| i.time) as f32;
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(80.0, 80.0), Sense::hover());
+            let badge = egui::Rect::from_center_size(
+                rect.center() + Vec2::new(0.0, (t * 2.5).sin() * 5.0),
+                Vec2::splat(60.0),
+            );
+            ui.painter().rect_filled(badge, 16, theme::TEXT);
+            ui.painter().text(badge.center(), Align2::CENTER_CENTER, "KP",
+                FontId::proportional(24.0), theme::BG);
+            ui.ctx().request_repaint();
+
+            ui.label(RichText::new("Halo! Masuk dulu yuk").size(22.0).strong());
+            ui.label(RichText::new("Akun online.mis.pens.ac.id").size(12.0).color(theme::MUTED));
+            ui.add_space(8.0);
+            ui.add(egui::TextEdit::singleline(&mut form.username)
+                .hint_text("Email / NetID")
+                .desired_width(f32::INFINITY)
+                .margin(egui::Margin::symmetric(10, 8)));
+            ui.add(egui::TextEdit::singleline(&mut form.password)
+                .password(true)
+                .hint_text("Password")
+                .desired_width(f32::INFINITY)
+                .margin(egui::Margin::symmetric(10, 8)));
+
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if theme::primary_button(ui, "   Masuk   ").clicked() || enter {
+                match authenticate(&form.username, &form.password) {
+                    Ok(session) => {
+                        result = Some(session);
+                        *form = LoginForm::default(); // password tidak disimpan
+                    }
+                    Err(msg) => form.error = Some(msg),
+                }
+            }
+            if theme::secondary_button(ui, "Lihat-lihat tanpa akun").clicked() {
+                result = Some(Session::guest());
+                *form = LoginForm::default();
+            }
+            if let Some(msg) = &form.error {
+                ui.label(RichText::new(msg).size(12.0));
+            }
+            ui.label(RichText::new("Mode demo: login belum diverifikasi ke server.")
+                .size(10.5).color(theme::DIM));
+        });
+    });
+    result
+}
+

@@ -1,4 +1,6 @@
 mod app;
+mod auth;
+mod form;
 mod models;
 mod repository;
 mod theme;

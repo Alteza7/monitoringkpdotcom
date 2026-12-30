@@ -81,6 +81,9 @@ pub fn apply_theme(ctx: &egui::Context) {
     style.spacing.button_padding = Vec2::new(12.0, 7.0);
     style.spacing.window_margin = Margin::same(14);
     style.spacing.interact_size = Vec2::new(40.0, 28.0);
+    // Scrollbar punya ruang sendiri, tidak menimpa konten
+    style.spacing.scroll = egui::style::ScrollStyle::solid();
+    style.spacing.scroll.bar_width = 6.0;
     style.interaction.selectable_labels = false;
 
     ctx.set_global_style(style);
