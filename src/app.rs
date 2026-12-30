@@ -7,6 +7,8 @@ use crate::theme;
 use eframe::egui::{self, Color32, Margin, RichText, Stroke, StrokeKind, Vec2};
 
 const DEMO_TODAY: &str = "2026-12-30";
+const NRP_AUFA: &str = "3224600043";
+const NRP_RASSYA: &str = "3224600033";
 const MOCK_DB_PATH: &str = "data/mock_db.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,11 +60,13 @@ pub struct App {
 
 impl App {
     pub fn new() -> Self {
-        let repo = MockRepository::load_or_seed(MOCK_DB_PATH);
+        let repo = MockRepository::load_or_seed(MOCK_DB_PATH)
+            .with_profile("Aufa Muzaki Dipo Alam", NRP_AUFA);
         let notice = Some(format!("Tahap 1 siap — {}", repo.last_storage_note()));
         Self {
             repo,
-            repo2: MockRepository::load_or_seed("data/mock_db_2.json").second_profile(),
+            repo2: MockRepository::load_or_seed("data/mock_db_2.json")
+                .with_profile("Moch. Rassya Ahyari Fadhil", NRP_RASSYA),
             monitor: Monitor::load(),
             session: Session::guest(),
             logged_in: false,
@@ -76,6 +80,9 @@ impl App {
     }
 
     fn logout(&mut self) {
+        if self.repo.identitas().nrp != NRP_AUFA {
+            std::mem::swap(&mut self.repo, &mut self.repo2);
+        }
         self.logged_in = false;
         self.session = Session::guest();
         self.active_section = NavSection::Beranda;
@@ -171,11 +178,12 @@ impl App {
 
     fn render_profil(&mut self, ui: &mut egui::Ui) {
         let id = self.repo.identitas().clone();
-        theme::window_card(ui, "Identitas KP (data demo)", None, |ui| {
+        theme::window_card(ui, "Identitas KP", None, |ui| {
             egui::Grid::new("identitas_grid").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
                 info_row(ui, "Nama", &id.nama);
                 info_row(ui, "NRP", &id.nrp);
                 info_row(ui, "Pembimbing PENS", &id.pembimbing_pens);
+                info_row(ui, "Pembimbing perusahaan", &id.pembimbing_perusahaan);
                 info_row(ui, "Tempat KP", &id.tempat_kp);
                 info_row(ui, "Periode", &format!("{} s.d. {}", id.tanggal_mulai, id.tanggal_selesai));
                 info_row(ui, "Tahun / Semester", &format!("{} ({})", id.tahun_ajaran, id.semester));
@@ -336,6 +344,10 @@ impl eframe::App for App {
         }
         if !self.logged_in {
             if let Some(session) = auth::login_screen(ui, &mut self.login) {
+                // Username berisi NRP Rassya membuka data Rassya
+                if session.username.contains(NRP_RASSYA) {
+                    std::mem::swap(&mut self.repo, &mut self.repo2);
+                }
                 self.session = session;
                 self.logged_in = true;
                 self.last_activity = now;

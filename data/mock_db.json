@@ -1,13 +1,14 @@
 {
   "identitas": {
-    "nama": "Mahasiswa Demo KP",
-    "nrp": "3120600001",
-    "pembimbing_pens": "Dosen Pembimbing Contoh, M.Kom.",
-    "tempat_kp": "PT Teknologi Contoh Nusantara",
-    "tanggal_mulai": "2026-12-21",
-    "tanggal_selesai": "2027-02-12",
+    "nama": "Aufa Muzaki Dipo Alam",
+    "nrp": "3224600043",
+    "pembimbing_pens": "Fernando Ardilla, S.ST, MT., Ph.D",
+    "pembimbing_perusahaan": "Muhammad Farizqo, S.Kom (Manajer Produksi)",
+    "tempat_kp": "PT. Evolusi Teknologi Indonesia",
+    "tanggal_mulai": "2026-12-28",
+    "tanggal_selesai": "2027-06-11",
     "tahun_ajaran": "2026/2027",
-    "semester": "Ganjil"
+    "semester": "Genap"
   },
   "accounts": [
     {
@@ -32,194 +33,9 @@
       "aktif": true
     }
   ],
-  "logbooks": [
-    {
-      "id": 101,
-      "minggu": 1,
-      "tanggal": "2026-12-21",
-      "jam_mulai": "08:00",
-      "jam_selesai": "16:30",
-      "kegiatan": "Orientasi lingkungan kerja, pengenalan alur repositori internal, dan setup workstation lokal.",
-      "sesuai_matkul": true,
-      "matkul_terkait": "Rekayasa Perangkat Lunak",
-      "pernyataan_kebenaran": true,
-      "status_simpan": "Terverifikasi",
-      "file_progres": null,
-      "file_foto": "m1_orientasi.jpg"
-    },
-    {
-      "id": 102,
-      "minggu": 1,
-      "tanggal": "2026-12-22",
-      "jam_mulai": "08:15",
-      "jam_selesai": "16:45",
-      "kegiatan": "Studi arsitektur modul monitoring layanan dan penyusunan daftar kebutuhan fungsional.",
-      "sesuai_matkul": true,
-      "matkul_terkait": "Jaringan Komputer",
-      "pernyataan_kebenaran": true,
-      "status_simpan": "Tersimpan",
-      "file_progres": null,
-      "file_foto": null
-    },
-    {
-      "id": 103,
-      "minggu": 1,
-      "tanggal": "2026-12-23",
-      "jam_mulai": "08:00",
-      "jam_selesai": "17:00",
-      "kegiatan": "Pembuatan prototipe skema JSON untuk pencatatan aktivitas harian dan pengujian validasi input.",
-      "sesuai_matkul": true,
-      "matkul_terkait": "Basis Data",
-      "pernyataan_kebenaran": true,
-      "status_simpan": "Tersimpan",
-      "file_progres": "progres_minggu_1.pdf",
-      "file_foto": "m1_diskusi.jpg"
-    },
-    {
-      "id": 104,
-      "minggu": 1,
-      "tanggal": "2026-12-24",
-      "jam_mulai": "09:00",
-      "jam_selesai": "15:30",
-      "kegiatan": "Diskusi internal bersama mentor lapangan mengenai format laporan mingguan dan standar kode.",
-      "sesuai_matkul": false,
-      "matkul_terkait": "",
-      "pernyataan_kebenaran": true,
-      "status_simpan": "Draf",
-      "file_progres": null,
-      "file_foto": null
-    },
-    {
-      "id": 105,
-      "minggu": 2,
-      "tanggal": "2026-12-28",
-      "jam_mulai": "08:00",
-      "jam_selesai": "16:30",
-      "kegiatan": "Implementasi antarmuka ringkasan awal dan verifikasi tampilan monokrom pada resolusi desktop.",
-      "sesuai_matkul": true,
-      "matkul_terkait": "Interaksi Manusia dan Komputer",
-      "pernyataan_kebenaran": true,
-      "status_simpan": "Tersimpan",
-      "file_progres": "progres_minggu_2.pdf",
-      "file_foto": "m2_ui_review.jpg"
-    },
-    {
-      "id": 106,
-      "minggu": 2,
-      "tanggal": "2026-12-30",
-      "jam_mulai": "08:00",
-      "jam_selesai": "12:00",
-      "kegiatan": "Evaluasi mingguan bersama tim pengembang dan perbaikan catatan validasi formulir.",
-      "sesuai_matkul": true,
-      "matkul_terkait": "Rekayasa Perangkat Lunak",
-      "pernyataan_kebenaran": true,
-      "status_simpan": "PerluRevisi",
-      "file_progres": null,
-      "file_foto": null
-    }
-  ],
-  "documents": [
-    {
-      "id": 201,
-      "minggu": 1,
-      "tanggal_upload": "2026-12-23",
-      "kind": "ProgresPdf",
-      "file_name": "progres_minggu_1.pdf",
-      "file_path": "demo/progres_minggu_1.pdf",
-      "size_bytes": 428000
-    },
-    {
-      "id": 202,
-      "minggu": 1,
-      "tanggal_upload": "2026-12-21",
-      "kind": "FotoJpg",
-      "file_name": "m1_orientasi.jpg",
-      "file_path": "demo/m1_orientasi.jpg",
-      "size_bytes": 284500
-    },
-    {
-      "id": 203,
-      "minggu": 1,
-      "tanggal_upload": "2026-12-23",
-      "kind": "FotoJpg",
-      "file_name": "m1_diskusi.jpg",
-      "file_path": "demo/m1_diskusi.jpg",
-      "size_bytes": 312000
-    },
-    {
-      "id": 204,
-      "minggu": 2,
-      "tanggal_upload": "2026-12-28",
-      "kind": "ProgresPdf",
-      "file_name": "progres_minggu_2.pdf",
-      "file_path": "demo/progres_minggu_2.pdf",
-      "size_bytes": 512400
-    },
-    {
-      "id": 205,
-      "minggu": 2,
-      "tanggal_upload": "2026-12-28",
-      "kind": "FotoJpg",
-      "file_name": "m2_ui_review.jpg",
-      "file_path": "demo/m2_ui_review.jpg",
-      "size_bytes": 245100
-    }
-  ],
-  "notes": [
-    {
-      "id": 301,
-      "minggu": 1,
-      "tanggal": "2026-12-24",
-      "source": "Pens",
-      "author": "Dosen Pembimbing Contoh",
-      "isi": "Pastikan deskripsi kegiatan teknis dilengkapi capaian terukur dan kaitkan dengan mata kuliah yang relevan."
-    },
-    {
-      "id": 302,
-      "minggu": 1,
-      "tanggal": "2026-12-24",
-      "source": "Perusahaan",
-      "author": "Mentor Lapangan Demo",
-      "isi": "Adaptasi tim baik. Minggu depan fokus pada penyusunan tabel rekap dan validasi aturan input."
-    },
-    {
-      "id": 303,
-      "minggu": 2,
-      "tanggal": "2026-12-30",
-      "source": "Perusahaan",
-      "author": "Mentor Lapangan Demo",
-      "isi": "Tambahkan ringkasan hasil uji coba pada entri tanggal 30 Desember sebelum penutupan minggu 2."
-    }
-  ],
-  "activities": [
-    {
-      "id": 401,
-      "waktu": "2026-12-30 08:45",
-      "aktor": "Mentor Lapangan Demo",
-      "aksi": "Catatan pembimbing",
-      "detail": "Minggu 2 • Pembimbing Perusahaan"
-    },
-    {
-      "id": 402,
-      "waktu": "2026-12-28 16:40",
-      "aktor": "Mahasiswa Demo KP",
-      "aksi": "Unggah dokumen",
-      "detail": "progres_minggu_2.pdf (PDF Progres)"
-    },
-    {
-      "id": 403,
-      "waktu": "2026-12-23 17:05",
-      "aktor": "Mahasiswa Demo KP",
-      "aksi": "Simpan logbook",
-      "detail": "Minggu 1 • 2026-12-23"
-    },
-    {
-      "id": 404,
-      "waktu": "2026-12-21 16:35",
-      "aktor": "Dosen Pembimbing Contoh",
-      "aksi": "Verifikasi logbook",
-      "detail": "Minggu 1 • 2026-12-21"
-    }
-  ],
+  "logbooks": [],
+  "documents": [],
+  "notes": [],
+  "activities": [],
   "next_id": 500
 }

@@ -214,7 +214,7 @@ impl LogbookRepository for MockRepository {
             pdf_minggu_ini,
             kelengkapan_logbook_pct,
             kelengkapan_dokumentasi_pct,
-            total_minggu_kp: max_week.max(4),
+            total_minggu_kp: max_week.max(24),
         }
     }
 
@@ -223,7 +223,7 @@ impl LogbookRepository for MockRepository {
         entry.id = id;
         let detail = format!("Minggu {} • {}", entry.minggu, entry.tanggal);
         self.db.logbooks.push(entry);
-        self.push_activity("Mahasiswa Demo", "Tambah logbook", detail);
+        self.push_activity(&self.db.identitas.nama.clone(), "Tambah logbook", detail);
         self.save()?;
         Ok(id)
     }
@@ -234,7 +234,7 @@ impl LogbookRepository for MockRepository {
         if self.db.logbooks.len() == before {
             return Err("Entri logbook tidak ditemukan.".to_string());
         }
-        self.push_activity("Mahasiswa Demo", "Hapus logbook", format!("ID #{id}"));
+        self.push_activity(&self.db.identitas.nama.clone(), "Hapus logbook", format!("ID #{id}"));
         self.save()
     }
 
@@ -243,7 +243,7 @@ impl LogbookRepository for MockRepository {
         doc.id = id;
         let detail = format!("{} ({})", doc.file_name, doc.kind.label());
         self.db.documents.push(doc);
-        self.push_activity("Mahasiswa Demo", "Unggah dokumen", detail);
+        self.push_activity(&self.db.identitas.nama.clone(), "Unggah dokumen", detail);
         self.save()?;
         Ok(id)
     }
@@ -277,6 +277,7 @@ fn seed_dummy_db() -> AppDatabase {
             nama: "Mahasiswa Demo KP".to_string(),
             nrp: "3120600001".to_string(),
             pembimbing_pens: "Dosen Pembimbing Contoh, M.Kom.".to_string(),
+            pembimbing_perusahaan: String::new(),
             tempat_kp: "PT Teknologi Contoh Nusantara".to_string(),
             tanggal_mulai: "2026-12-21".to_string(),
             tanggal_selesai: "2027-02-12".to_string(),
@@ -500,15 +501,26 @@ fn seed_dummy_db() -> AppDatabase {
 }
 
 impl MockRepository {
-    /// Ubah data contoh menjadi profil mahasiswa kedua.
-    pub fn second_profile(mut self) -> Self {
-        if self.db.identitas.nama != "Mahasiswa Demo 2" {
-            self.db.identitas.nama = "Mahasiswa Demo 2".to_string();
-            self.db.identitas.nrp = "0000000002".to_string();
-            self.db.identitas.tempat_kp = "Tempat KP Demo 2".to_string();
-            self.db.logbooks.truncate(2);
-            let _ = self.save();
+    /// Pasang identitas asli. Data contoh dibuang sekali saja (file lama dicadangkan).
+    pub fn with_profile(mut self, nama: &str, nrp: &str) -> Self {
+        if self.db.identitas.nrp != nrp {
+            let _ = fs::copy(&self.storage_path, self.storage_path.with_extension("json.bak"));
+            self.db.logbooks.clear();
+            self.db.documents.clear();
+            self.db.notes.clear();
+            self.db.activities.clear();
         }
+        let id = &mut self.db.identitas;
+        id.nama = nama.to_string();
+        id.nrp = nrp.to_string();
+        id.pembimbing_pens = "Fernando Ardilla, S.ST, MT., Ph.D".to_string();
+        id.pembimbing_perusahaan = "Muhammad Farizqo, S.Kom (Manajer Produksi)".to_string();
+        id.tempat_kp = "PT. Evolusi Teknologi Indonesia".to_string();
+        id.tanggal_mulai = "2026-12-28".to_string();
+        id.tanggal_selesai = "2027-06-11".to_string();
+        id.tahun_ajaran = "2026/2027".to_string();
+        id.semester = "Genap".to_string();
+        let _ = self.save();
         self
     }
 }

@@ -81,6 +81,8 @@ pub struct IdentitasKp {
     pub nama: String,
     pub nrp: String,
     pub pembimbing_pens: String,
+    #[serde(default)]
+    pub pembimbing_perusahaan: String,
     pub tempat_kp: String,
     pub tanggal_mulai: String,
     pub tanggal_selesai: String,

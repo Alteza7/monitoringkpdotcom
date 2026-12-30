@@ -137,6 +137,8 @@ impl Monitor {
                     }
                 });
                 egui::CollapsingHeader::new("Identitas lengkap").show(ui, |ui| {
+                    ui.label(format!("Pembimbing PENS: {}", id.pembimbing_pens));
+                    ui.label(format!("Pembimbing perusahaan: {}", id.pembimbing_perusahaan));
                     ui.label(format!("Periode: {} s.d. {}", id.tanggal_mulai, id.tanggal_selesai));
                     ui.label(format!("Tahun ajaran: {} ({})", id.tahun_ajaran, id.semester));
                 });
