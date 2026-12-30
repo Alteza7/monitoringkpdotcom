@@ -15,3 +15,6 @@ incremental = false
 [profile.release]
 debug = 0
 strip = true
+
+[profile.dev.package."*"]
+opt-level = 3

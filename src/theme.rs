@@ -4,6 +4,7 @@ use eframe::egui::{
     epaint::{Mesh, Vertex},
 };
 use std::f32::consts::{FRAC_PI_2, PI};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static LIGHT: AtomicBool = AtomicBool::new(true);
@@ -113,19 +114,31 @@ pub fn apply_theme(ctx: &egui::Context) {
 }
 
 pub fn draw_dot_grid(painter: &Painter, rect: Rect) {
-    let spacing = 22.0;
-    let start_x = rect.left() + (spacing * 0.5);
-    let start_y = rect.top() + (spacing * 0.5);
-
-    let mut y = start_y;
-    while y < rect.bottom() {
-        let mut x = start_x;
-        while x < rect.right() {
-            painter.circle_filled(Pos2::new(x, y), 1.0, dot_grid());
-            x += spacing;
+    // Satu mesh yang disimpan, hanya dibuat ulang jika ukuran atau tema berubah
+    let id = egui::Id::new("dot_grid");
+    let warna = dot_grid();
+    let lama = painter.ctx().data(|d| d.get_temp::<(Rect, Color32, Arc<Mesh>)>(id));
+    let mesh = match lama {
+        Some((r, w, m)) if r == rect && w == warna => m,
+        _ => {
+            let spacing = 22.0;
+            let mut mesh = Mesh::default();
+            let mut y = rect.top() + spacing * 0.5;
+            while y < rect.bottom() {
+                let mut x = rect.left() + spacing * 0.5;
+                while x < rect.right() {
+                    let titik = Rect::from_center_size(Pos2::new(x, y), Vec2::splat(1.8));
+                    mesh.add_colored_rect(titik, warna);
+                    x += spacing;
+                }
+                y += spacing;
+            }
+            let mesh = Arc::new(mesh);
+            painter.ctx().data_mut(|d| d.insert_temp(id, (rect, warna, mesh.clone())));
+            mesh
         }
-        y += spacing;
-    }
+    };
+    painter.add(Shape::mesh(mesh));
 }
 
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -423,8 +436,10 @@ impl Zoom {
         } else {
             ctx.request_repaint();
         }
-        if (ctx.zoom_factor() - self.nilai).abs() > 0.0005 {
-            ctx.set_zoom_factor(self.nilai);
+        // Dibulatkan per 2% supaya huruf tidak dirender ulang untuk setiap nilai antara
+        let pakai = if self.nilai == tujuan { tujuan } else { (self.nilai * 50.0).round() / 50.0 };
+        if (ctx.zoom_factor() - pakai).abs() > 0.0005 {
+            ctx.set_zoom_factor(pakai);
         }
 
         let umur = (now - self.diubah) as f32;

@@ -172,9 +172,14 @@ pub fn pop(ui: &mut egui::Ui, urutan: usize, umur: Option<f32>, isi: impl FnOnce
         .map_or(ui.cursor().min, |r| r.center());
     let geser = pusat.to_vec2() * (1.0 - skala) + egui::vec2(0.0, (1.0 - e) * 36.0);
 
-    let hasil = ui.with_visual_transform(egui::emath::TSTransform::new(geser, skala), |ui| {
-        ui.multiply_opacity((t * 4.0).min(1.0));
-        isi(ui);
-    });
+    // Transformasi hanya dipakai selama animasi; setelah selesai digambar biasa
+    let hasil = if t >= 1.0 {
+        ui.scope(isi)
+    } else {
+        ui.with_visual_transform(egui::emath::TSTransform::new(geser, skala), |ui| {
+            ui.multiply_opacity((t * 4.0).min(1.0));
+            isi(ui);
+        })
+    };
     ui.data_mut(|d| d.insert_temp(id, hasil.response.rect));
 }

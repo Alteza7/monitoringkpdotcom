@@ -181,7 +181,7 @@ pub fn tab_pengumuman(ui: &mut egui::Ui, tepi: f32, tengah_y: f32, pantul: f32) 
         p.circle_filled(c + egui::vec2(x, -naik), 1.7, theme::surface_top());
     }
     if aktif {
-        ui.ctx().request_repaint();
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     }
-    resp.on_hover_text("Tarik ke kiri untuk membuka pengumuman")
+    resp.on_hover_text("Klik atau tarik ke kiri untuk membuka pengumuman")
 }

@@ -214,14 +214,13 @@ impl App {
     }
 
     fn render_logbook_preview(&mut self, ui: &mut egui::Ui) {
-        let entries: Vec<LogbookEntry> = self.repo.logbooks().to_vec();
         pop(ui, 0, self.umur, |ui| {
             theme::window_card(
                 ui,
                 "Daftar Logbook Harian",
                 None,
                 |ui| {
-                    render_rekap_table(ui, &entries);
+                    render_rekap_table(ui, self.repo.logbooks());
                 },
             );
         });

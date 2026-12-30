@@ -186,12 +186,17 @@ impl Monitor {
                                 .filter(|(n, _)| *n == i)
                                 .map_or(0.0, |(_, s)| ((now - s) as f32 / 0.28).min(1.0));
                             let geser = egui::vec2(k * k * 260.0, 0.0);
-                            ui.with_visual_transform(egui::emath::TSTransform::from_translation(geser), |ui| {
+                            let mut balon = |ui: &mut egui::Ui| {
                                 ui.multiply_opacity(1.0 - k);
                                 if crate::chat::gelembung(ui, &p.isi, umur, i) {
                                     diklik = Some(i);
                                 }
-                            });
+                            };
+                            if k > 0.0 {
+                                ui.with_visual_transform(egui::emath::TSTransform::from_translation(geser), balon);
+                            } else {
+                                ui.scope(|ui| balon(ui));
+                            }
                         }
                         if let (None, Some(i)) = (self.dihapus, diklik) {
                             self.dihapus = Some((i, now));
@@ -354,7 +359,7 @@ impl Monitor {
             let tab = crate::chat::tab_pengumuman(ui, kanan - lebar, pusat.center().y, pantul);
             self.atur_seret(ui, &tab, true);
             if tab.clicked() {
-                self.laju = 420.0;
+                self.target = self.lebar_buka;
             }
         }
         keluar

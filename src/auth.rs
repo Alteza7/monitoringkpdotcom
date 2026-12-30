@@ -45,7 +45,10 @@ pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm) -> Option<Session> 
                 ui.painter().rect_filled(badge, 16, theme::text());
                 ui.painter().text(badge.center(), Align2::CENTER_CENTER, "KP",
                     FontId::proportional(24.0), theme::bg());
-                ui.ctx().request_repaint();
+                // Maskot cukup 30 fps, dan berhenti saat jendela tidak aktif
+                if ui.input(|i| i.focused) {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                }
             });
             pop(ui, 1, umur, |ui| {
                 ui.label(RichText::new("Halo! Masuk dulu yuk").size(22.0).strong());
