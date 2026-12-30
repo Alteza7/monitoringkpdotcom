@@ -4,7 +4,11 @@ use std::time::Duration;
 
 const LOGIN_URL: &str = "https://login.pens.ac.id/cas/login?service=https%3A%2F%2Fonline.mis.pens.ac.id%2Findex.php%3FLogin%3D1%26halAwal%3D1";
 const DASHBOARD_URL: &str = "https://online.mis.pens.ac.id/index.php?Login=1&halAwal=1";
-const LOGBOOK_URL: &str = "https://online.mis.pens.ac.id/entry_logbook_kp1.php";
+const LOGBOOK_URL: &str = "https://online.mis.pens.ac.id/mEntry_Logbook_KP1.php";
+const LOGBOOK_WEEK_URL: &str = "https://online.mis.pens.ac.id/entry_logbook_kp1.php";
+const LOGBOOK_PORTAL_YEAR: &str = "2026";
+const LOGBOOK_PORTAL_SEMESTER: &str = "2";
+pub const LOGBOOK_ACADEMIC_CONTEXT: &str = "Tahun Akademik 2026/2027 • Semester 6 (Genap)";
 
 pub const EXPECTED_APP_HOST: &str = "online.mis.pens.ac.id";
 pub const EXPECTED_LOGIN_HOST: &str = "login.pens.ac.id";
@@ -62,10 +66,18 @@ pub struct PortalLogbookEntry {
     pub kegiatan: Option<String>,
     pub sesuai_kuliah: Option<String>,
     pub mata_kuliah: Option<String>,
+    pub file_progres: Option<String>,
+    pub file_foto: Option<String>,
     pub minggu: Option<String>,
     pub tahun_akademik: Option<String>,
     pub semester: Option<String>,
     pub status: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LogbookTerm {
+    tahun: String,
+    semester: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +143,14 @@ async fn send_manual(
             url = url
                 .join(location)
                 .map_err(|e| PortalError::Parsing(format!("URL redirect tidak valid: {}", e)))?;
+            if url.scheme() != "https"
+                || (url.host_str() != Some(EXPECTED_LOGIN_HOST)
+                    && url.host_str() != Some(EXPECTED_APP_HOST))
+            {
+                return Err(PortalError::HtmlChanged(
+                    "redirect keluar dari host portal yang diizinkan".to_string(),
+                ));
+            }
             method = Method::GET;
             form = None;
             continue;
@@ -200,6 +220,11 @@ pub async fn authenticate_pens(username: &str, password: &str) -> Result<Client,
     let action_url = login_url
         .join(action)
         .map_err(|e| PortalError::Parsing(format!("URL action CAS tidak valid: {}", e)))?;
+    if action_url.scheme() != "https" || action_url.host_str() != Some(EXPECTED_LOGIN_HOST) {
+        return Err(PortalError::HtmlChanged(
+            "action form CAS bukan endpoint HTTPS login.pens.ac.id".to_string(),
+        ));
+    }
 
     let mut fields = vec![
         ("username".to_string(), username.to_string()),
@@ -328,11 +353,70 @@ pub async fn fetch_student_identity(client: &Client) -> Result<StudentIdentity, 
 
 pub async fn fetch_logbook_entries(
     client: &Client,
+    identity: &StudentIdentity,
+    minggu: u32,
 ) -> Result<Vec<PortalLogbookEntry>, PortalError> {
-    let entry_url = Url::parse(LOGBOOK_URL).map_err(|e| PortalError::Parsing(e.to_string()))?;
-    let (status, final_url, html) = send_manual(client, Method::GET, entry_url, None).await?;
-    let doc = ensure_portal_response(status, &final_url, &html)?;
+    if !(1..=24).contains(&minggu) {
+        return Err(PortalError::Parsing(
+            "Minggu logbook harus berada pada rentang 1–24".to_string(),
+        ));
+    }
 
+    let nrp = identity
+        .nrp
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| PortalError::HtmlChanged("NRP akun PENS tidak ditemukan".to_string()))?;
+    let term = configured_logbook_term();
+    let sid = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64();
+    let week_url = build_logbook_week_url(
+        nrp,
+        &term.tahun,
+        &term.semester,
+        minggu,
+        &format!("{sid:.9}"),
+    )?;
+
+    let (status, final_url, html) = send_manual(client, Method::GET, week_url, None).await?;
+    let week_doc = ensure_portal_response(status, &final_url, &html)?;
+    let mut entries = parse_logbook_html(&week_doc)?;
+    for entry in &mut entries {
+        entry.minggu = Some(minggu.to_string());
+        entry.nrp = Some(nrp.to_string());
+        entry.tahun_akademik = Some(term.tahun.clone());
+        entry.semester = Some(term.semester.clone());
+    }
+    Ok(entries)
+}
+
+fn build_logbook_week_url(
+    nrp: &str,
+    tahun: &str,
+    semester: &str,
+    minggu: u32,
+    sid: &str,
+) -> Result<Url, PortalError> {
+    let mut url = Url::parse(LOGBOOK_WEEK_URL).map_err(|e| PortalError::Parsing(e.to_string()))?;
+    url.query_pairs_mut()
+        .append_pair("valnrpMahasiswa", nrp)
+        .append_pair("valTahun", tahun)
+        .append_pair("valSemester", semester)
+        .append_pair("valMinggu", &minggu.to_string())
+        .append_pair("sid", sid);
+    Ok(url)
+}
+
+fn configured_logbook_term() -> LogbookTerm {
+    LogbookTerm {
+        tahun: LOGBOOK_PORTAL_YEAR.to_string(),
+        semester: LOGBOOK_PORTAL_SEMESTER.to_string(),
+    }
+}
+
+fn parse_logbook_html(doc: &Html) -> Result<Vec<PortalLogbookEntry>, PortalError> {
     let table_sel = Selector::parse("table")
         .map_err(|_| PortalError::Parsing("Selector table tidak valid".to_string()))?;
     let tr_sel = Selector::parse("tr")
@@ -340,6 +424,7 @@ pub async fn fetch_logbook_entries(
     let cell_sel = Selector::parse("th, td")
         .map_err(|_| PortalError::Parsing("Selector sel tidak valid".to_string()))?;
     let mut entries = Vec::new();
+    let mut found_logbook_table = false;
 
     for table in doc.select(&table_sel) {
         let mut header: Option<Vec<String>> = None;
@@ -354,10 +439,7 @@ pub async fn fetch_logbook_entries(
             if header.is_none() {
                 let joined = cells.join(" |");
                 if joined.contains("tanggal")
-                    && (joined.contains("jam")
-                        || joined.contains("kegiatan")
-                        || joined.contains("minggu")
-                        || joined.contains("status"))
+                    && (joined.contains("kegiatan") || joined.contains("materi"))
                 {
                     header = Some(cells);
                     header_row_index = Some(row_index);
@@ -369,6 +451,7 @@ pub async fn fetch_logbook_entries(
         let Some(header) = header else {
             continue;
         };
+        found_logbook_table = true;
         let find = |names: &[&str]| -> Option<usize> {
             header
                 .iter()
@@ -380,8 +463,9 @@ pub async fn fetch_logbook_entries(
         let idx_kegiatan = find(&["kegiatan", "materi"]);
         let idx_sesuai = find(&["sesuai"]);
         let idx_matkul = find(&["mata kuliah", "matakuliah"]);
+        let idx_file_progres = find(&["file progres"]);
+        let idx_file_foto = find(&["file foto"]);
         let idx_minggu = find(&["minggu"]);
-        let idx_status = find(&["status"]);
 
         let mut current_row = 0usize;
         for tr in table.select(&tr_sel) {
@@ -389,9 +473,10 @@ pub async fn fetch_logbook_entries(
                 current_row += 1;
                 continue;
             }
-            let cells: Vec<String> = tr
-                .select(&cell_sel)
-                .map(|c| normalize_whitespace(&c.text().collect::<String>()))
+            let row_cells: Vec<_> = tr.select(&cell_sel).collect();
+            let cells: Vec<String> = row_cells
+                .iter()
+                .map(|cell| normalize_whitespace(&cell.text().collect::<String>()))
                 .collect();
             if cells.is_empty() {
                 current_row += 1;
@@ -403,6 +488,18 @@ pub async fn fetch_logbook_entries(
                     .cloned()
                     .filter(|v| !v.is_empty())
             };
+            let get_file_link = |idx: Option<usize>| {
+                let cell = idx.and_then(|i| row_cells.get(i))?;
+                let link_selector = Selector::parse("a[href]").ok()?;
+                let href = cell.select(&link_selector).next()?.value().attr("href")?;
+                safe_portal_file_url(href)
+            };
+            let tanggal = get(idx_tanggal);
+            let kegiatan = get(idx_kegiatan);
+            if tanggal.is_none() || kegiatan.is_none() {
+                current_row += 1;
+                continue;
+            }
             let mut portal_id = tr.value().attr("data-id").map(str::to_string);
             if portal_id.is_none() {
                 let link_sel = Selector::parse("a[href]").ok();
@@ -410,18 +507,20 @@ pub async fn fetch_logbook_entries(
                     if let Some(link) = tr.select(&sel).next() {
                         portal_id = link.value().attr("href").and_then(|href| {
                             let lower = href.to_ascii_lowercase();
-                            ["id=", "id/", "entry="].iter().find_map(|marker| {
-                                lower
-                                    .find(marker)
-                                    .map(|pos| {
-                                        href[pos + marker.len()..]
-                                            .split('&')
-                                            .next()
-                                            .unwrap_or("")
-                                            .to_string()
-                                    })
-                                    .filter(|v| !v.is_empty())
-                            })
+                            ["nokplogbook=", "id=", "id/", "entry="]
+                                .iter()
+                                .find_map(|marker| {
+                                    lower
+                                        .find(marker)
+                                        .map(|pos| {
+                                            href[pos + marker.len()..]
+                                                .split('&')
+                                                .next()
+                                                .unwrap_or("")
+                                                .to_string()
+                                        })
+                                        .filter(|v| !v.is_empty())
+                                })
                         });
                     }
                 }
@@ -429,24 +528,31 @@ pub async fn fetch_logbook_entries(
 
             entries.push(PortalLogbookEntry {
                 portal_id,
-                tanggal: get(idx_tanggal),
+                tanggal,
                 jam_mulai: get(idx_mulai),
                 jam_selesai: get(idx_selesai),
-                kegiatan: get(idx_kegiatan),
+                kegiatan,
                 sesuai_kuliah: get(idx_sesuai),
                 mata_kuliah: get(idx_matkul),
+                file_progres: get_file_link(idx_file_progres),
+                file_foto: get_file_link(idx_file_foto),
                 minggu: get(idx_minggu),
-                status: get(idx_status),
                 ..PortalLogbookEntry::default()
             });
             current_row += 1;
         }
     }
 
-    if entries.is_empty() {
+    if !found_logbook_table {
         return Err(PortalError::LogbookTableNotFound);
     }
     Ok(entries)
+}
+
+fn safe_portal_file_url(href: &str) -> Option<String> {
+    let base = Url::parse("https://online.mis.pens.ac.id/").ok()?;
+    let url = base.join(href).ok()?;
+    (url.scheme() == "https" && url.host_str() == Some(EXPECTED_APP_HOST)).then(|| url.to_string())
 }
 
 pub fn normalize_portal_date(value: Option<String>) -> Option<String> {
@@ -454,8 +560,31 @@ pub fn normalize_portal_date(value: Option<String>) -> Option<String> {
         .map(|raw| {
             let raw = normalize_whitespace(&raw);
             let parts: Vec<&str> = raw.split('-').collect();
-            if parts.len() == 3 && parts.iter().all(|p| p.len() >= 1) {
-                if parts[0].len() == 2 && parts[1].len() == 2 && parts[2].len() == 4 {
+            if parts.len() == 3 && parts[0].len() == 2 {
+                let month = match parts[1].to_ascii_uppercase().as_str() {
+                    "JAN" => Some("01"),
+                    "FEB" => Some("02"),
+                    "MAR" => Some("03"),
+                    "APR" => Some("04"),
+                    "MAY" => Some("05"),
+                    "JUN" => Some("06"),
+                    "JUL" => Some("07"),
+                    "AUG" => Some("08"),
+                    "SEP" => Some("09"),
+                    "OCT" => Some("10"),
+                    "NOV" => Some("11"),
+                    "DEC" => Some("12"),
+                    _ => None,
+                };
+                if let Some(month) = month {
+                    let year = if parts[2].len() == 2 {
+                        format!("20{}", parts[2])
+                    } else {
+                        parts[2].to_string()
+                    };
+                    return format!("{year}-{month}-{}", parts[0]);
+                }
+                if parts[1].len() == 2 && parts[2].len() == 4 {
                     return format!("{}-{}-{}", parts[2], parts[1], parts[0]);
                 }
             }
@@ -549,4 +678,105 @@ pub fn deduplicate_portal_entries(
     }
 
     (unique, skipped, ambiguous)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_logbook_history_table() {
+        let html = r#"
+                        <table border="1">
+                            <tbody>
+                                <tr><td colspan="10"><b>Data Logbook Kerja Praktek</b></td></tr>
+                                <tr>
+                                    <td>No</td><td>Tanggal</td><td>Jam Mulai</td><td>Jam Selesai</td>
+                                    <td>Kegiatan</td><td>Matakuliah sesuai kegiatan</td><td>File Progres</td>
+                                    <td>File Foto</td><td>Cetak</td><td>Hapus</td>
+                                </tr>
+                                <tr>
+                                    <td>1</td><td>28-DEC-26</td><td>08:00</td><td>17:00</td>
+                                    <td>Aktivitas contoh pertama</td><td>Sistem Operasi</td>
+                                    <td><a href="lihat_file_progres.php?nokplogbook=12345"></a></td>
+                                    <td><a href="lihat_file_foto.php?nokplogbook=12345">Lihat</a></td>
+                                    <td><a href="cetak_logbook_kp.php?nokplogbook=12345">Cetak</a></td>
+                                    <td>&nbsp;</td>
+                                </tr>
+                                <tr>
+                                    <td>2</td><td>29-DEC-26</td><td>08:00</td><td>17:00</td>
+                                    <td>Aktivitas contoh kedua</td><td>Sistem Operasi</td>
+                                    <td><a href="lihat_file_progres.php?nokplogbook=12346"></a></td>
+                                    <td></td><td></td><td>&nbsp;</td>
+                                </tr>
+                                <tr>
+                                    <td>3</td><td>30-DEC-26</td><td>08:00</td><td>17:00</td>
+                                    <td>Aktivitas contoh ketiga</td><td>Workshop Basis Data</td>
+                                    <td><a href="lihat_file_progres.php?nokplogbook=12347"></a></td>
+                                    <td></td><td></td><td></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                "#;
+
+        let entries = parse_logbook_html(&Html::parse_document(html)).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].portal_id.as_deref(), Some("12345"));
+        assert_eq!(entries[0].tanggal.as_deref(), Some("28-DEC-26"));
+        assert_eq!(entries[0].jam_mulai.as_deref(), Some("08:00"));
+        assert_eq!(entries[0].jam_selesai.as_deref(), Some("17:00"));
+        assert_eq!(entries[0].mata_kuliah.as_deref(), Some("Sistem Operasi"));
+        assert_eq!(
+            entries[0].file_progres.as_deref(),
+            Some("https://online.mis.pens.ac.id/lihat_file_progres.php?nokplogbook=12345")
+        );
+        assert_eq!(
+            entries[0].file_foto.as_deref(),
+            Some("https://online.mis.pens.ac.id/lihat_file_foto.php?nokplogbook=12345")
+        );
+        assert!(entries[1].file_foto.is_none());
+        assert_eq!(
+            entries[2].mata_kuliah.as_deref(),
+            Some("Workshop Basis Data")
+        );
+    }
+
+    #[test]
+    fn rejects_file_links_outside_pens_portal() {
+        assert!(safe_portal_file_url("https://example.com/file.pdf").is_none());
+        assert!(safe_portal_file_url("javascript:alert(1)").is_none());
+    }
+
+    #[test]
+    fn normalizes_cas_month_date() {
+        assert_eq!(
+            normalize_portal_date(Some("28-DEC-26".to_string())).as_deref(),
+            Some("2026-12-28")
+        );
+    }
+
+    #[test]
+    fn uses_confirmed_logbook_term_configuration() {
+        let term = configured_logbook_term();
+        assert_eq!(term.tahun, "2026");
+        assert_eq!(term.semester, "2");
+        let url = build_logbook_week_url("3224600033", "2026", "2", 7, "0.123").unwrap();
+        let params: std::collections::HashMap<String, String> = url
+            .query_pairs()
+            .map(|(key, value)| (key.into(), value.into()))
+            .collect();
+        assert_eq!(url.path(), "/entry_logbook_kp1.php");
+        assert_eq!(
+            params.get("valnrpMahasiswa").map(String::as_str),
+            Some("3224600033")
+        );
+        assert_eq!(params.get("valTahun").map(String::as_str), Some("2026"));
+        assert_eq!(params.get("valSemester").map(String::as_str), Some("2"));
+        assert_eq!(params.get("valMinggu").map(String::as_str), Some("7"));
+        assert_eq!(params.get("sid").map(String::as_str), Some("0.123"));
+        assert_eq!(
+            LOGBOOK_ACADEMIC_CONTEXT,
+            "Tahun Akademik 2026/2027 • Semester 6 (Genap)"
+        );
+    }
 }

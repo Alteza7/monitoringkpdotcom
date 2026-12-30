@@ -46,7 +46,7 @@ async fn main() -> ExitCode {
         }
     };
 
-    match fetch_student_identity(&client).await {
+    let identity = match fetch_student_identity(&client).await {
         Ok(identity) => {
             println!("[OK] Student identity retrieved");
             println!("Student:");
@@ -66,13 +66,20 @@ async fn main() -> ExitCode {
                 "- Semester: {}",
                 identity.semester.as_deref().unwrap_or("<tidak ditemukan>")
             );
+            Some(identity)
         }
         Err(error) => {
             eprintln!("[WARN] Student identity tidak lengkap: {}", error);
+            None
         }
-    }
+    };
 
-    match fetch_logbook_entries(&client).await {
+    let Some(identity) = identity else {
+        eprintln!("[ERROR] Logbook tidak bisa diminta tanpa identitas mahasiswa.");
+        return ExitCode::FAILURE;
+    };
+
+    match fetch_logbook_entries(&client, &identity, 1).await {
         Ok(entries) => {
             println!("[OK] Logbook table detected");
             println!("[OK] Logbook entries parsed");
