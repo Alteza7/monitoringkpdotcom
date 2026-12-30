@@ -2,6 +2,7 @@ use crate::auth::{self, LoginForm};
 use crate::models::{DocumentKind, LogbookEntry, Session};
 use crate::repository::{LogbookRepository, MockRepository};
 use crate::form::LogbookForm;
+use crate::monitor::Monitor;
 use crate::theme;
 use eframe::egui::{self, Color32, Margin, RichText, Stroke, StrokeKind, Vec2};
 
@@ -43,6 +44,8 @@ impl NavSection {
 
 pub struct App {
     repo: MockRepository,
+    repo2: MockRepository,
+    monitor: Monitor,
     session: Session,
     logged_in: bool,
     login: LoginForm,
@@ -59,6 +62,8 @@ impl App {
         let notice = Some(format!("Tahap 1 siap — {}", repo.last_storage_note()));
         Self {
             repo,
+            repo2: MockRepository::load_or_seed("data/mock_db_2.json").second_profile(),
+            monitor: Monitor::load(),
             session: Session::guest(),
             logged_in: false,
             login: LoginForm::default(),
@@ -137,6 +142,8 @@ impl App {
     }
 
     fn render_beranda(&mut self, ui: &mut egui::Ui) {
+        theme::window_card(ui, "Pengumuman", None, |ui| self.monitor.daftar(ui, 3));
+        ui.add_space(12.0);
         let week = self.active_week;
         let read_only = self.session.is_read_only();
         theme::window_card(ui, "Isi logbook", None, |ui| {
@@ -342,6 +349,14 @@ impl eframe::App for App {
             self.active_week = total_weeks;
         }
 
+        if self.session.role == crate::models::Role::Tamu {
+            if self.monitor.show(ui, [&self.repo, &self.repo2]) {
+                self.logout();
+            }
+            theme::paint_fade(ui.ctx());
+            return;
+        }
+
         self.render_tabs(ui, total_weeks);
         if !self.logged_in {
             return;
@@ -387,7 +402,7 @@ fn info_row(ui: &mut egui::Ui, label: &str, value: &str) {
     ui.end_row();
 }
 
-fn render_rekap_table(ui: &mut egui::Ui, entries: &[LogbookEntry]) {
+pub(crate) fn render_rekap_table(ui: &mut egui::Ui, entries: &[LogbookEntry]) {
     if entries.is_empty() {
         ui.label(RichText::new("Belum ada entri logbook pada periode ini.").size(12.0).color(theme::dim()));
         return;
@@ -462,7 +477,7 @@ fn render_rekap_table(ui: &mut egui::Ui, entries: &[LogbookEntry]) {
     });
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     let mut chars = text.chars();
     let collected: String = chars.by_ref().take(max_chars).collect();
     if chars.next().is_some() {

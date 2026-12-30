@@ -498,3 +498,17 @@ fn seed_dummy_db() -> AppDatabase {
         next_id: 500,
     }
 }
+
+impl MockRepository {
+    /// Ubah data contoh menjadi profil mahasiswa kedua.
+    pub fn second_profile(mut self) -> Self {
+        if self.db.identitas.nama != "Mahasiswa Demo 2" {
+            self.db.identitas.nama = "Mahasiswa Demo 2".to_string();
+            self.db.identitas.nrp = "0000000002".to_string();
+            self.db.identitas.tempat_kp = "Tempat KP Demo 2".to_string();
+            self.db.logbooks.truncate(2);
+            let _ = self.save();
+        }
+        self
+    }
+}

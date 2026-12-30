@@ -52,7 +52,12 @@ pub const CONTROL_RADIUS: u8 = 8;
 /// Apply the monochrome dark theme globally to the egui context.
 pub fn apply_theme(ctx: &egui::Context) {
     ctx.set_theme(if is_light() { egui::Theme::Light } else { egui::Theme::Dark });
-    let mut style = (*ctx.global_style()).clone();
+    // Title bar Windows ikut tema
+    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(
+        if is_light() { egui::SystemTheme::Light } else { egui::SystemTheme::Dark },
+    ));
+    let theme = if is_light() { egui::Theme::Light } else { egui::Theme::Dark };
+    let mut style = (*ctx.style_of(theme)).clone();
     let mut visuals = if is_light() { egui::Visuals::light() } else { egui::Visuals::dark() };
 
     visuals.dark_mode = !is_light();
@@ -111,7 +116,9 @@ pub fn apply_theme(ctx: &egui::Context) {
     style.spacing.scroll.bar_width = 6.0;
     style.interaction.selectable_labels = false;
 
-    ctx.set_global_style(style);
+    // Pasang ke kedua slot supaya warna benar sejak frame pertama
+    ctx.set_style_of(egui::Theme::Dark, style.clone());
+    ctx.set_style_of(egui::Theme::Light, style);
 }
 
 /// Draw a subtle monochrome dot grid on the background canvas.

@@ -67,7 +67,7 @@ pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm) -> Option<Session> 
                     Err(msg) => form.error = Some(msg),
                 }
             }
-            if theme::secondary_button(ui, "Lihat-lihat tanpa akun").clicked() {
+            if theme::secondary_button(ui, "Monitor cepat").clicked() {
                 result = Some(Session::guest());
                 *form = LoginForm::default();
             }
@@ -80,3 +80,4 @@ pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm) -> Option<Session> 
     });
     result
 }
+

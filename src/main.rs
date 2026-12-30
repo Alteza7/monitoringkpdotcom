@@ -2,6 +2,7 @@ mod app;
 mod auth;
 mod form;
 mod models;
+mod monitor;
 mod repository;
 mod theme;
 mod validation;
