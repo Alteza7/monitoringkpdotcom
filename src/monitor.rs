@@ -6,6 +6,7 @@ use eframe::egui::{self, Margin, RichText};
 use serde::{Deserialize, Serialize};
 
 const PATH: &str = "data/pengumuman.json";
+const BATAS_URUNG: f64 = 5.0;
 
 const LEBAR_AWAL: f32 = 360.0;
 const LEBAR_MIN: f32 = 300.0;
@@ -20,17 +21,18 @@ pub struct Monitor {
     profil: usize,
     lebar: f32,
     laju: f32,
-    /// 0 = tertutup
     target: f32,
     lebar_buka: f32,
     seret: Option<f32>,
     seret_dari_tab: bool,
     muncul: Option<f64>,
-    terkirim: Option<f64>,
+    terkirim: Option<(usize, f64)>,
     draf: String,
     pub pesan: Vec<Pengumuman>,
     error: Option<String>,
     dihapus: Option<(usize, f64)>,
+    sampah: Vec<(usize, Pengumuman)>,
+    waktu_hapus: f64,
 }
 
 impl Monitor {
@@ -53,6 +55,8 @@ impl Monitor {
             pesan,
             error: None,
             dihapus: None,
+            sampah: Vec::new(),
+            waktu_hapus: 0.0,
         }
     }
 
@@ -68,6 +72,9 @@ impl Monitor {
         );
         self.draf.clear();
         if let Some((i, _)) = &mut self.dihapus {
+            *i += 1;
+        }
+        for (i, _) in &mut self.sampah {
             *i += 1;
         }
         self.simpan();
@@ -162,6 +169,66 @@ impl Monitor {
         }
     }
 
+    fn bar_urungkan(&mut self, ui: &mut egui::Ui) {
+        if self.sampah.is_empty() {
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        let umur = now - self.waktu_hapus;
+        if umur >= BATAS_URUNG {
+            self.sampah.clear();
+            return;
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(33));
+
+        let jumlah = self.sampah.len();
+        let mut urung = false;
+        pop(ui, 0, Some(umur as f32).filter(|u| *u < 0.7), |ui| {
+            let kotak = egui::Frame::new()
+                .fill(theme::surface_top())
+                .stroke(egui::Stroke::new(1.0, theme::border_strong()))
+                .corner_radius(16)
+                .inner_margin(Margin::symmetric(14, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let teks = if jumlah > 1 {
+                            format!("{jumlah} pengumuman dihapus")
+                        } else {
+                            "Pengumuman dihapus".to_string()
+                        };
+                        ui.label(RichText::new(teks).size(13.0).color(theme::muted()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            urung = theme::secondary_button(ui, "Urungkan").clicked();
+                        });
+                    });
+                })
+                .response
+                .rect;
+            // Garis sisa waktu
+            let sisa = (1.0 - umur / BATAS_URUNG) as f32;
+            let kiri = kotak.left() + 16.0;
+            ui.painter().hline(
+                kiri..=kiri + (kotak.width() - 32.0) * sisa,
+                kotak.bottom() - 2.0,
+                egui::Stroke::new(2.0, theme::muted()),
+            );
+        });
+        ui.add_space(8.0);
+
+        if urung {
+            if let Some((i, pesan)) = self.sampah.pop() {
+                let i = i.min(self.pesan.len());
+                self.pesan.insert(i, pesan);
+                self.terkirim = Some((i, now));
+                self.dihapus = None;
+                self.waktu_hapus = now;
+                self.simpan();
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+
     fn isi_laci(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Pengumuman").size(22.0).strong());
@@ -177,13 +244,15 @@ impl Monitor {
         ui.separator();
         ui.add_space(8.0);
 
+        self.bar_urungkan(ui);
+
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
             if crate::chat::kotak_ketik(ui, &mut self.draf) {
                 let ada = !self.draf.trim().is_empty();
                 self.draf = self.draf.trim().to_string();
                 self.kirim();
                 if ada {
-                    self.terkirim = Some(ui.input(|i| i.time));
+                    self.terkirim = Some((0, ui.input(|i| i.time)));
                 }
             }
             if let Some(e) = &self.error {
@@ -204,7 +273,10 @@ impl Monitor {
                         let now = ui.input(|i| i.time);
                         let mut diklik = None;
                         for (i, p) in self.pesan.iter().enumerate().rev() {
-                            let umur = self.terkirim.filter(|_| i == 0).map(|s| (now - s) as f32);
+                            let umur = self
+                                .terkirim
+                                .filter(|(n, _)| *n == i)
+                                .map(|(_, s)| (now - s) as f32);
                             // Pesan yang dihapus meluncur ke kanan sambil memudar
                             let k = self
                                 .dihapus
@@ -233,7 +305,9 @@ impl Monitor {
                             ui.ctx().request_repaint();
                             if now - mulai >= 0.28 {
                                 if i < self.pesan.len() {
-                                    self.pesan.remove(i);
+                                    let pesan = self.pesan.remove(i);
+                                    self.sampah.push((i, pesan));
+                                    self.waktu_hapus = now;
                                     self.simpan();
                                 }
                                 self.dihapus = None;
