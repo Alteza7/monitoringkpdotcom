@@ -21,6 +21,7 @@ pub struct Monitor {
     profil: usize,
     lebar: f32,
     laju: f32,
+    /// 0 = tertutup
     target: f32,
     lebar_buka: f32,
     seret: Option<f32>,
@@ -347,6 +348,7 @@ impl Monitor {
         self.gerakkan_pegas(ui);
         let lebar = self.lebar.max(0.0);
 
+        // Pegangan harus tetap ada selama diseret, walau laci sudah hampir habis
         let pegang_tepi = self.seret.is_some() && !self.seret_dari_tab;
         if lebar >= 1.0 || pegang_tepi {
             let laci = egui::Frame::new().fill(theme::sidebar_bg());

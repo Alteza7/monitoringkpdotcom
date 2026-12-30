@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 pub enum Role {
     Admin,
     Mahasiswa,
+    Pembimbing,
     Tamu,
 }
 
@@ -12,6 +13,7 @@ impl Role {
         match self {
             Role::Admin => "Admin",
             Role::Mahasiswa => "Mahasiswa",
+            Role::Pembimbing => "Pembimbing",
             Role::Tamu => "Tamu (Read-Only)",
         }
     }
@@ -20,6 +22,7 @@ impl Role {
         match self {
             Role::Admin => "[A]",
             Role::Mahasiswa => "[M]",
+            Role::Pembimbing => "[P]",
             Role::Tamu => "[T]",
         }
     }
@@ -30,6 +33,14 @@ impl Role {
 
     pub fn can_access_admin(self) -> bool {
         matches!(self, Role::Admin)
+    }
+
+    pub fn can_monitor(self) -> bool {
+        matches!(self, Role::Admin | Role::Pembimbing)
+    }
+
+    pub fn can_edit_logbook(self) -> bool {
+        matches!(self, Role::Admin | Role::Mahasiswa)
     }
 }
 
@@ -72,6 +83,14 @@ impl Session {
 
     pub fn can_access_admin(&self) -> bool {
         self.active && self.role.can_access_admin()
+    }
+
+    pub fn can_monitor(&self) -> bool {
+        self.active && self.role.can_monitor()
+    }
+
+    pub fn can_edit_logbook(&self) -> bool {
+        self.active && self.role.can_edit_logbook()
     }
 }
 
@@ -117,6 +136,38 @@ impl LogbookStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LogbookSyncStatus {
+    #[default]
+    LocalCreated,
+    PortalImported,
+    Synced,
+    Conflict,
+    PendingReview,
+}
+
+impl LogbookSyncStatus {
+    pub fn as_db_str(self) -> &'static str {
+        match self {
+            Self::LocalCreated => "LocalCreated",
+            Self::PortalImported => "PortalImported",
+            Self::Synced => "Synced",
+            Self::Conflict => "Conflict",
+            Self::PendingReview => "PendingReview",
+        }
+    }
+
+    pub fn from_db_str(value: &str) -> Self {
+        match value {
+            "PortalImported" => Self::PortalImported,
+            "Synced" => Self::Synced,
+            "Conflict" => Self::Conflict,
+            "PendingReview" => Self::PendingReview,
+            _ => Self::LocalCreated,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogbookEntry {
     pub id: u64,
@@ -131,6 +182,12 @@ pub struct LogbookEntry {
     pub status_simpan: LogbookStatus,
     pub file_progres: Option<String>,
     pub file_foto: Option<String>,
+    #[serde(default)]
+    pub sync_status: LogbookSyncStatus,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,17 +210,6 @@ impl DocumentKind {
             DocumentKind::FotoJpg => "[IMG]",
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DocumentRecord {
-    pub id: u64,
-    pub minggu: u32,
-    pub tanggal_upload: String,
-    pub kind: DocumentKind,
-    pub file_name: String,
-    pub file_path: String,
-    pub size_bytes: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -223,4 +269,15 @@ pub struct AppDatabase {
     pub notes: Vec<SupervisorNote>,
     pub activities: Vec<ActivityRecord>,
     pub next_id: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DocumentRecord {
+    pub id: u64,
+    pub minggu: u32,
+    pub tanggal_upload: String,
+    pub kind: DocumentKind,
+    pub file_name: String,
+    pub file_path: String,
+    pub size_bytes: u64,
 }

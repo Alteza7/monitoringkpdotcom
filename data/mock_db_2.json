@@ -33,9 +33,35 @@
       "aktif": true
     }
   ],
-  "logbooks": [],
+  "logbooks": [
+    {
+      "id": 1,
+      "minggu": 1,
+      "tanggal": "2026-12-30",
+      "jam_mulai": "08:00",
+      "jam_selesai": "17:00",
+      "kegiatan": "belajar",
+      "sesuai_matkul": false,
+      "matkul_terkait": "",
+      "pernyataan_kebenaran": true,
+      "status_simpan": "Tersimpan",
+      "file_progres": null,
+      "file_foto": null,
+      "sync_status": "LocalCreated",
+      "created_at": "2026-12-30 08:23:50",
+      "updated_at": "2026-12-30 08:23:50"
+    }
+  ],
   "documents": [],
   "notes": [],
-  "activities": [],
-  "next_id": 500
+  "activities": [
+    {
+      "id": 500,
+      "waktu": "2026-12-30 09:00",
+      "aktor": "Moch. Rassya Ahyari Fadhil",
+      "aksi": "Tambah logbook",
+      "detail": "Minggu 1 • 2026-12-30"
+    }
+  ],
+  "next_id": 501
 }

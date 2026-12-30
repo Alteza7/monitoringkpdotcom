@@ -14,14 +14,62 @@ pub struct LoginForm {
 /// TODO: ganti isi fungsi ini dengan pemanggilan API login.
 /// Sementara: akun apa pun yang terisi diterima sebagai Mahasiswa (tidak pernah Admin).
 fn authenticate(username: &str, password: &str) -> Result<Session, String> {
-    let username = username.trim();
+    dotenvy::dotenv().ok();
+
+    let username = username.trim().to_ascii_lowercase();
+    let password = password.trim();
     if username.is_empty() || password.is_empty() {
         return Err("Isi username dan password dulu ya.".to_string());
     }
+
+    let accounts = [
+        ("APP_ADMIN_USERNAME", "APP_ADMIN_PASSWORD", "admin"),
+        ("APP_RASYA_USERNAME", "APP_RASYA_PASSWORD", "rasya"),
+        ("APP_AUFA_USERNAME", "APP_AUFA_PASSWORD", "aufa"),
+        (
+            "APP_PEMBIMBING_USERNAME",
+            "APP_PEMBIMBING_PASSWORD",
+            "pembimbing",
+        ),
+    ];
+
+    let mut matched_username = None;
+    for (username_key, password_key, canonical_username) in accounts {
+        let configured_username = std::env::var(username_key)
+            .unwrap_or_else(|_| canonical_username.to_string())
+            .trim()
+            .to_ascii_lowercase();
+        let configured_password =
+            std::env::var(password_key).unwrap_or_else(|_| canonical_username.to_string());
+
+        if username == configured_username && password == configured_password.trim() {
+            matched_username = Some(canonical_username);
+            break;
+        }
+    }
+
+    let matched_username =
+        matched_username.ok_or_else(|| "Username atau password salah.".to_string())?;
+
+    let db = crate::database::LogbookDatabase::open(crate::database::DEFAULT_DB_PATH)
+        .map_err(|error| format!("Database gagal dibuka: {error}"))?;
+    let (display_name, role_name) = db
+        .get_local_user(matched_username)
+        .map_err(|error| format!("Role akun gagal dibaca: {error}"))?
+        .ok_or_else(|| "Akun tidak aktif atau role belum tersedia.".to_string())?;
+
+    let role = match role_name.as_str() {
+        "Admin" => Role::Admin,
+        "Mahasiswa" => Role::Mahasiswa,
+        "Pembimbing" => Role::Pembimbing,
+        _ => return Err("Role akun tidak dikenali.".to_string()),
+    };
+
     let mut session = Session::guest();
-    session.username = username.to_string();
-    session.display_name = username.to_string();
-    session.role = Role::Mahasiswa;
+    session.username = matched_username.to_string();
+    session.display_name = display_name;
+    session.role = role;
+    session.active = true;
     Ok(session)
 }
 
@@ -58,7 +106,7 @@ pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm) -> Option<Session> 
             pop(ui, 1, umur, |ui| {
                 ui.label(RichText::new("Halo! Masuk dulu yuk").size(22.0).strong());
                 ui.label(
-                    RichText::new("Akun online.mis.pens.ac.id")
+                    RichText::new("Akun Monitoring KP")
                         .size(12.0)
                         .color(theme::muted()),
                 );
@@ -67,7 +115,7 @@ pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm) -> Option<Session> 
             pop(ui, 2, umur, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut form.username)
-                        .hint_text("Email / NetID")
+                        .hint_text("Username")
                         .desired_width(f32::INFINITY)
                         .margin(egui::Margin::symmetric(10, 8)),
                 );
@@ -94,20 +142,16 @@ pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm) -> Option<Session> 
                 }
             });
             pop(ui, 5, umur, |ui| {
-                if theme::secondary_button(ui, "Monitor cepat").clicked() {
-                    result = Some(Session::guest());
-                    *form = LoginForm::default();
-                }
+                ui.label(
+                    RichText::new("Monitoring hanya untuk Pembimbing dan Admin")
+                        .size(10.5)
+                        .color(theme::dim()),
+                );
             });
             pop(ui, 6, umur, |ui| {
                 if let Some(msg) = &form.error {
                     ui.label(RichText::new(msg).size(12.0));
                 }
-                ui.label(
-                    RichText::new("Mode demo: login belum diverifikasi ke server.")
-                        .size(10.5)
-                        .color(theme::dim()),
-                );
             });
         });
     });

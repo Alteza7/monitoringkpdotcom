@@ -1,7 +1,7 @@
-use crate::models::{LogbookEntry, LogbookStatus};
+use crate::models::{LogbookEntry, LogbookStatus, LogbookSyncStatus};
 use crate::theme;
-use crate::widgets::{self, Tanggal};
 use crate::validation::validate_logbook;
+use crate::widgets::{self, Tanggal};
 use eframe::egui::{self, RichText};
 
 pub struct LogbookForm {
@@ -47,11 +47,13 @@ impl LogbookForm {
             widgets::jam(ui, &mut self.selesai);
         });
         widgets::kalender(ui, &mut self.tanggal, &mut self.buka_kalender);
-        ui.add(egui::TextEdit::multiline(&mut self.kegiatan)
-            .hint_text("Hari ini ngapain saja?")
-            .desired_rows(4)
-            .char_limit(crate::validation::MAX_KEGIATAN_CHARS)
-            .desired_width(f32::INFINITY));
+        ui.add(
+            egui::TextEdit::multiline(&mut self.kegiatan)
+                .hint_text("Hari ini ngapain saja?")
+                .desired_rows(4)
+                .char_limit(crate::validation::MAX_KEGIATAN_CHARS)
+                .desired_width(f32::INFINITY),
+        );
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.sesuai, "Sesuai mata kuliah");
             if self.sesuai {
@@ -77,15 +79,44 @@ impl LogbookForm {
             jam_selesai: format!("{:02}:{:02}", self.selesai.0, self.selesai.1),
             kegiatan: self.kegiatan.trim().to_string(),
             sesuai_matkul: self.sesuai,
-            matkul_terkait: if self.sesuai { self.matkul.trim().to_string() } else { String::new() },
+            matkul_terkait: if self.sesuai {
+                self.matkul.trim().to_string()
+            } else {
+                String::new()
+            },
             pernyataan_kebenaran: self.benar,
             status_simpan: LogbookStatus::Tersimpan,
             file_progres: None,
             file_foto: None,
+            sync_status: LogbookSyncStatus::LocalCreated,
+            created_at: String::new(),
+            updated_at: String::new(),
         };
         let report = validate_logbook(&entry);
         let ok = report.is_ok();
         self.errors = report.errors;
         ok.then_some((entry, report.warnings))
+    }
+
+    pub fn load(&mut self, entry: &LogbookEntry) {
+        self.tanggal = Tanggal::parse(&entry.tanggal);
+        if let (Some((h, m)), Some((eh, em))) = (
+            entry
+                .jam_mulai
+                .split_once(':')
+                .and_then(|(h, m)| Some((h.parse::<u32>().ok()?, m.parse::<u32>().ok()?))),
+            entry
+                .jam_selesai
+                .split_once(':')
+                .and_then(|(h, m)| Some((h.parse::<u32>().ok()?, m.parse::<u32>().ok()?))),
+        ) {
+            self.mulai = (h, m);
+            self.selesai = (eh, em);
+        }
+        self.kegiatan = entry.kegiatan.clone();
+        self.sesuai = entry.sesuai_matkul;
+        self.matkul = entry.matkul_terkait.clone();
+        self.benar = entry.pernyataan_kebenaran;
+        self.errors.clear();
     }
 }

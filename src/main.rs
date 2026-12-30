@@ -1,9 +1,11 @@
 mod app;
 mod auth;
 mod chat;
+mod database;
 mod form;
 mod models;
 mod monitor;
+mod portal;
 mod repository;
 mod theme;
 mod validation;

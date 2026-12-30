@@ -1,6 +1,8 @@
+use crate::database::{DEFAULT_DB_PATH, LogbookDatabase};
 use crate::models::{
     ActivityRecord, AppDatabase, DashboardSummary, DocumentKind, DocumentRecord, IdentitasKp,
-    LogbookEntry, LogbookStatus, Role, SupervisorNote, SupervisorSource, UserAccount,
+    LogbookEntry, LogbookStatus, LogbookSyncStatus, Role, SupervisorNote, SupervisorSource,
+    UserAccount,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,16 +40,21 @@ pub trait LogbookRepository {
     fn summary(&self, active_week: u32, today: &str) -> DashboardSummary;
 
     fn add_logbook(&mut self, entry: LogbookEntry) -> Result<u64, String>;
+    fn update_logbook(&mut self, entry: LogbookEntry) -> Result<(), String>;
     fn delete_logbook(&mut self, id: u64) -> Result<(), String>;
     fn add_document(&mut self, doc: DocumentRecord) -> Result<u64, String>;
     fn add_note(&mut self, note: SupervisorNote) -> Result<u64, String>;
     fn save(&self) -> Result<(), String>;
+
+    fn search_logbooks(&self, query: &str) -> Result<Vec<LogbookEntry>, String>;
 }
 
 pub struct MockRepository {
     storage_path: PathBuf,
     db: AppDatabase,
     last_storage_note: String,
+    sqlite: Option<LogbookDatabase>,
+    student_nrp: Option<String>,
 }
 
 impl MockRepository {
@@ -63,6 +70,8 @@ impl MockRepository {
                         last_storage_note: format!("JSON lokal dimuat ({})", path.display()),
                         storage_path: path,
                         db,
+                        sqlite: LogbookDatabase::open(DEFAULT_DB_PATH).ok(),
+                        student_nrp: None,
                     };
                 }
                 None => {
@@ -71,6 +80,8 @@ impl MockRepository {
                         last_storage_note: "JSON lokal tidak valid, memakai data demo.".to_string(),
                         storage_path: path,
                         db,
+                        sqlite: LogbookDatabase::open(DEFAULT_DB_PATH).ok(),
+                        student_nrp: None,
                     };
                     let _ = repo.save();
                     return repo;
@@ -83,6 +94,8 @@ impl MockRepository {
             storage_path: path,
             db,
             last_storage_note: String::new(),
+            sqlite: LogbookDatabase::open(DEFAULT_DB_PATH).ok(),
+            student_nrp: None,
         };
         repo.last_storage_note = match repo.save() {
             Ok(()) => format!("Seed demo tersimpan ke {}", repo.storage_path.display()),
@@ -185,7 +198,8 @@ impl LogbookRepository for MockRepository {
             .count();
 
         let target_minggu_entri = 5.0;
-        let kelengkapan_logbook_pct = (entri_minggu_ini as f32 / target_minggu_entri).clamp(0.0, 1.0);
+        let kelengkapan_logbook_pct =
+            (entri_minggu_ini as f32 / target_minggu_entri).clamp(0.0, 1.0);
         let pdf_ok = if pdf_minggu_ini >= 1 { 0.5 } else { 0.0 };
         let foto_ok = if foto_minggu_ini >= 1 { 0.5 } else { 0.0 };
         let kelengkapan_dokumentasi_pct = pdf_ok + foto_ok;
@@ -216,23 +230,61 @@ impl LogbookRepository for MockRepository {
     }
 
     fn add_logbook(&mut self, mut entry: LogbookEntry) -> Result<u64, String> {
-        let id = self.alloc_id();
-        entry.id = id;
+        entry.sync_status = LogbookSyncStatus::LocalCreated;
+        if let (Some(sqlite), Some(nrp)) = (&self.sqlite, &self.student_nrp) {
+            let id = sqlite
+                .create(nrp, entry.clone())
+                .map_err(|e| e.to_string())?;
+            entry.id = id;
+            self.db.logbooks = sqlite.list_by_student(nrp).map_err(|e| e.to_string())?;
+        } else {
+            return Err("Database SQLite belum tersedia.".to_string());
+        }
+
         let detail = format!("Minggu {} • {}", entry.minggu, entry.tanggal);
-        self.db.logbooks.push(entry);
         self.push_activity(&self.db.identitas.nama.clone(), "Tambah logbook", detail);
-        self.save()?;
-        Ok(id)
+        self.save().map_err(|e| {
+            format!("Logbook tersimpan ke SQLite tetapi gagal memperbarui cache lokal: {e}")
+        })?;
+        Ok(entry.id)
+    }
+
+    fn update_logbook(&mut self, entry: LogbookEntry) -> Result<(), String> {
+        if let (Some(sqlite), Some(nrp)) = (&self.sqlite, &self.student_nrp) {
+            sqlite
+                .update(nrp, entry.clone())
+                .map_err(|e| e.to_string())?;
+            self.db.logbooks = sqlite.list_by_student(nrp).map_err(|e| e.to_string())?;
+        } else {
+            return Err("Database SQLite belum tersedia.".to_string());
+        }
+
+        self.push_activity(
+            &self.db.identitas.nama.clone(),
+            "Edit logbook",
+            format!("ID #{}", entry.id),
+        );
+        self.save().map(|_| ()).map_err(|e| {
+            format!("Logbook diperbarui di SQLite tetapi gagal memperbarui cache lokal: {e}")
+        })
     }
 
     fn delete_logbook(&mut self, id: u64) -> Result<(), String> {
-        let before = self.db.logbooks.len();
-        self.db.logbooks.retain(|entry| entry.id != id);
-        if self.db.logbooks.len() == before {
-            return Err("Entri logbook tidak ditemukan.".to_string());
+        if let (Some(sqlite), Some(nrp)) = (&self.sqlite, &self.student_nrp) {
+            sqlite.delete(nrp, id).map_err(|e| e.to_string())?;
+            self.db.logbooks = sqlite.list_by_student(nrp).map_err(|e| e.to_string())?;
+        } else {
+            return Err("Database SQLite belum tersedia.".to_string());
         }
-        self.push_activity(&self.db.identitas.nama.clone(), "Hapus logbook", format!("ID #{id}"));
-        self.save()
+
+        self.push_activity(
+            &self.db.identitas.nama.clone(),
+            "Hapus logbook",
+            format!("ID #{id}"),
+        );
+        self.save().map(|_| ()).map_err(|e| {
+            format!("Logbook dihapus dari SQLite tetapi gagal memperbarui cache lokal: {e}")
+        })
     }
 
     fn add_document(&mut self, mut doc: DocumentRecord) -> Result<u64, String> {
@@ -263,8 +315,17 @@ impl LogbookRepository for MockRepository {
         }
         let json = serde_json::to_string_pretty(&self.db)
             .map_err(|e| format!("Gagal serialisasi JSON: {e}"))?;
-        fs::write(&self.storage_path, json)
-            .map_err(|e| format!("Gagal menulis file JSON: {e}"))
+        fs::write(&self.storage_path, json).map_err(|e| format!("Gagal menulis file JSON: {e}"))
+    }
+
+    fn search_logbooks(&self, query: &str) -> Result<Vec<LogbookEntry>, String> {
+        if let (Some(sqlite), Some(nrp)) = (&self.sqlite, &self.student_nrp) {
+            sqlite
+                .search_by_student(nrp, query)
+                .map_err(|error| error.to_string())
+        } else {
+            Err("Database SQLite belum tersedia.".to_string())
+        }
     }
 }
 
@@ -318,6 +379,9 @@ fn seed_dummy_db() -> AppDatabase {
                 status_simpan: LogbookStatus::Terverifikasi,
                 file_progres: None,
                 file_foto: Some("m1_orientasi.jpg".to_string()),
+                sync_status: LogbookSyncStatus::LocalCreated,
+                created_at: String::new(),
+                updated_at: String::new(),
             },
             LogbookEntry {
                 id: 102,
@@ -332,6 +396,9 @@ fn seed_dummy_db() -> AppDatabase {
                 status_simpan: LogbookStatus::Tersimpan,
                 file_progres: None,
                 file_foto: None,
+                sync_status: LogbookSyncStatus::LocalCreated,
+                created_at: String::new(),
+                updated_at: String::new(),
             },
             LogbookEntry {
                 id: 103,
@@ -346,6 +413,9 @@ fn seed_dummy_db() -> AppDatabase {
                 status_simpan: LogbookStatus::Tersimpan,
                 file_progres: Some("progres_minggu_1.pdf".to_string()),
                 file_foto: Some("m1_diskusi.jpg".to_string()),
+                sync_status: LogbookSyncStatus::LocalCreated,
+                created_at: String::new(),
+                updated_at: String::new(),
             },
             LogbookEntry {
                 id: 104,
@@ -360,6 +430,9 @@ fn seed_dummy_db() -> AppDatabase {
                 status_simpan: LogbookStatus::Draf,
                 file_progres: None,
                 file_foto: None,
+                sync_status: LogbookSyncStatus::LocalCreated,
+                created_at: String::new(),
+                updated_at: String::new(),
             },
             LogbookEntry {
                 id: 105,
@@ -374,6 +447,9 @@ fn seed_dummy_db() -> AppDatabase {
                 status_simpan: LogbookStatus::Tersimpan,
                 file_progres: Some("progres_minggu_2.pdf".to_string()),
                 file_foto: Some("m2_ui_review.jpg".to_string()),
+                sync_status: LogbookSyncStatus::LocalCreated,
+                created_at: String::new(),
+                updated_at: String::new(),
             },
             LogbookEntry {
                 id: 106,
@@ -388,6 +464,9 @@ fn seed_dummy_db() -> AppDatabase {
                 status_simpan: LogbookStatus::PerluRevisi,
                 file_progres: None,
                 file_foto: None,
+                sync_status: LogbookSyncStatus::LocalCreated,
+                created_at: String::new(),
+                updated_at: String::new(),
             },
         ],
         documents: vec![
@@ -500,13 +579,24 @@ fn seed_dummy_db() -> AppDatabase {
 impl MockRepository {
     /// Pasang identitas asli. Data contoh dibuang sekali saja (file lama dicadangkan).
     pub fn with_profile(mut self, nama: &str, nrp: &str) -> Self {
-        if self.db.identitas.nrp != nrp {
-            let _ = fs::copy(&self.storage_path, self.storage_path.with_extension("json.bak"));
-            self.db.logbooks.clear();
-            self.db.documents.clear();
-            self.db.notes.clear();
-            self.db.activities.clear();
+        self.db.logbooks.clear();
+
+        if let Some(sqlite) = &self.sqlite {
+            match sqlite.ensure_student(nrp, nama) {
+                Ok(()) => match sqlite.list_by_student(nrp) {
+                    Ok(entries) => self.db.logbooks = entries,
+                    Err(error) => {
+                        self.last_storage_note = format!("Database SQLite gagal dibaca: {error}");
+                    }
+                },
+                Err(error) => {
+                    self.last_storage_note = format!("Database SQLite gagal dibuka: {error}");
+                }
+            }
+        } else {
+            self.last_storage_note = "Database SQLite gagal dibuka.".to_string();
         }
+
         let id = &mut self.db.identitas;
         id.nama = nama.to_string();
         id.nrp = nrp.to_string();
@@ -518,6 +608,9 @@ impl MockRepository {
         id.tahun_ajaran = "2026/2027".to_string();
         id.semester = "Genap".to_string();
         let _ = self.save();
+
+        self.student_nrp = Some(nrp.to_string());
+
         self
     }
 }

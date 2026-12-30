@@ -101,6 +101,14 @@ pub fn validate_logbook(entry: &LogbookEntry) -> ValidationReport {
         ));
     }
 
+    if entry.tanggal.trim().is_empty() {
+        report.errors.push("Tanggal wajib diisi.".to_string());
+    } else if chrono::NaiveDate::parse_from_str(&entry.tanggal, "%Y-%m-%d").is_err() {
+        report
+            .errors
+            .push("Format tanggal harus YYYY-MM-DD.".to_string());
+    }
+
     report
 }
 
@@ -147,7 +155,7 @@ pub fn validate_document(kind: DocumentKind, file_name: &str, size_bytes: u64) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{LogbookStatus, Role};
+    use crate::models::{LogbookStatus, LogbookSyncStatus, Role};
 
     fn sample_entry() -> LogbookEntry {
         LogbookEntry {
@@ -163,6 +171,9 @@ mod tests {
             status_simpan: LogbookStatus::Tersimpan,
             file_progres: None,
             file_foto: None,
+            sync_status: LogbookSyncStatus::LocalCreated,
+            created_at: String::new(),
+            updated_at: String::new(),
         }
     }
 
@@ -209,7 +220,9 @@ mod tests {
     #[test]
     fn validates_document_limits() {
         assert!(validate_document(DocumentKind::ProgresPdf, "minggu1.pdf", MAX_PDF_BYTES).is_ok());
-        assert!(!validate_document(DocumentKind::ProgresPdf, "minggu1.pdf", MAX_PDF_BYTES + 1).is_ok());
+        assert!(
+            !validate_document(DocumentKind::ProgresPdf, "minggu1.pdf", MAX_PDF_BYTES + 1).is_ok()
+        );
         assert!(!validate_document(DocumentKind::ProgresPdf, "minggu1.docx", 1024).is_ok());
 
         assert!(validate_document(DocumentKind::FotoJpg, "foto.jpeg", MAX_FOTO_BYTES).is_ok());
