@@ -33,9 +33,36 @@
       "aktif": true
     }
   ],
-  "logbooks": [],
+  "logbooks": [
+    {
+      "id": 2,
+      "portal_id": null,
+      "minggu": 1,
+      "tanggal": "2026-12-30",
+      "jam_mulai": "08:00",
+      "jam_selesai": "17:00",
+      "kegiatan": "oasdoijoaijwjsldmlankjwhiadwasd",
+      "sesuai_matkul": false,
+      "matkul_terkait": "",
+      "pernyataan_kebenaran": true,
+      "status_simpan": "Tersimpan",
+      "file_progres": null,
+      "file_foto": null,
+      "sync_status": "LocalCreated",
+      "created_at": "2026-12-30 09:03:33",
+      "updated_at": "2026-12-30 09:03:33"
+    }
+  ],
   "documents": [],
   "notes": [],
-  "activities": [],
-  "next_id": 500
+  "activities": [
+    {
+      "id": 500,
+      "waktu": "2026-12-30 09:00",
+      "aktor": "Aufa Muzaki Dipo Alam",
+      "aksi": "Tambah logbook",
+      "detail": "Minggu 1 • 2026-12-30"
+    }
+  ],
+  "next_id": 501
 }

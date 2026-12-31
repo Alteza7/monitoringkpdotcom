@@ -45,6 +45,7 @@ impl LogbookDatabase {
              CREATE TABLE IF NOT EXISTS logbooks (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  student_nrp TEXT NOT NULL,
+                 portal_id TEXT,
                  minggu INTEGER NOT NULL,
                  tanggal TEXT NOT NULL,
                  jam_mulai TEXT NOT NULL,
@@ -65,8 +66,25 @@ impl LogbookDatabase {
              CREATE INDEX IF NOT EXISTS idx_logbooks_student_tanggal ON logbooks(student_nrp, tanggal);
              CREATE INDEX IF NOT EXISTS idx_logbooks_student_minggu ON logbooks(student_nrp, minggu);",
         ).context("Gagal menjalankan migrasi SQLite")?;
+        db.ensure_logbook_portal_id_column()?;
+        db.connection()?.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_logbooks_student_portal_id
+             ON logbooks(student_nrp, portal_id) WHERE portal_id IS NOT NULL;",
+        )?;
         db.ensure_local_users()?;
         Ok(db)
+    }
+
+    fn ensure_logbook_portal_id_column(&self) -> Result<()> {
+        let conn = self.connection()?;
+        let mut stmt = conn.prepare("PRAGMA table_info(logbooks)")?;
+        let columns = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if !columns.iter().any(|column| column == "portal_id") {
+            conn.execute("ALTER TABLE logbooks ADD COLUMN portal_id TEXT", [])?;
+        }
+        Ok(())
     }
 
     fn connection(&self) -> Result<Connection> {
@@ -94,7 +112,7 @@ impl LogbookDatabase {
             "SELECT id, minggu, tanggal, jam_mulai, jam_selesai, kegiatan,
                     sesuai_matkul, matkul_terkait, pernyataan_kebenaran,
                     status_simpan, file_progres, file_foto, sync_status,
-                    created_at, updated_at
+                    created_at, updated_at, portal_id
              FROM logbooks WHERE student_nrp=?1
              ORDER BY tanggal DESC, jam_mulai DESC, id DESC",
         )?;
@@ -110,7 +128,7 @@ impl LogbookDatabase {
             "SELECT id, minggu, tanggal, jam_mulai, jam_selesai, kegiatan,
                     sesuai_matkul, matkul_terkait, pernyataan_kebenaran,
                     status_simpan, file_progres, file_foto, sync_status,
-                    created_at, updated_at
+                    created_at, updated_at, portal_id
              FROM logbooks
              WHERE student_nrp=?1 AND (
                  kegiatan LIKE ?2 ESCAPE '\\' OR matkul_terkait LIKE ?2 ESCAPE '\\'
@@ -132,12 +150,13 @@ impl LogbookDatabase {
 
         conn.execute(
             "INSERT INTO logbooks(
-                student_nrp, minggu, tanggal, jam_mulai, jam_selesai, kegiatan,
+                     student_nrp, portal_id, minggu, tanggal, jam_mulai, jam_selesai, kegiatan,
                 sesuai_matkul, matkul_terkait, pernyataan_kebenaran, status_simpan,
                 file_progres, file_foto, sync_status, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)",
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)",
             params![
                 nrp,
+                entry.portal_id,
                 entry.minggu,
                 entry.tanggal,
                 entry.jam_mulai,
@@ -165,8 +184,8 @@ impl LogbookDatabase {
             "UPDATE logbooks SET minggu=?1, tanggal=?2, jam_mulai=?3, jam_selesai=?4,
                 kegiatan=?5, sesuai_matkul=?6, matkul_terkait=?7,
                 pernyataan_kebenaran=?8, status_simpan=?9, file_progres=?10,
-                file_foto=?11, sync_status=?12, updated_at=?13
-             WHERE id=?14 AND student_nrp=?15",
+                     file_foto=?11, sync_status=?12, updated_at=?13, portal_id=?14
+                 WHERE id=?15 AND student_nrp=?16",
             params![
                 entry.minggu,
                 entry.tanggal,
@@ -181,6 +200,7 @@ impl LogbookDatabase {
                 entry.file_foto,
                 entry.sync_status.as_db_str(),
                 entry.updated_at,
+                entry.portal_id,
                 entry.id,
                 nrp,
             ],
@@ -189,6 +209,119 @@ impl LogbookDatabase {
             anyhow::bail!("Entri logbook tidak ditemukan atau bukan milik akun ini.");
         }
         Ok(())
+    }
+
+    /// Upsert a portal record without replacing a locally edited entry.
+    /// Returns true when the incoming record conflicts with preserved local data.
+    pub fn upsert_portal_entry(&self, nrp: &str, mut entry: LogbookEntry) -> Result<bool> {
+        validate_entry(&entry)?;
+        let conn = self.connection()?;
+        let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        entry.sync_status = LogbookSyncStatus::PortalImported;
+        entry.created_at = now.clone();
+        entry.updated_at = now.clone();
+
+        let existing_id = if let Some(portal_id) = entry.portal_id.as_deref() {
+            conn.query_row(
+                "SELECT id FROM logbooks WHERE student_nrp=?1 AND portal_id=?2",
+                params![nrp, portal_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .ok()
+        } else {
+            None
+        };
+
+        if let Some(id) = existing_id {
+            let existing = conn.query_row(
+                "SELECT sync_status FROM logbooks WHERE id=?1 AND student_nrp=?2",
+                params![id, nrp],
+                |row| row.get::<_, String>(0),
+            )?;
+            if existing != LogbookSyncStatus::PortalImported.as_db_str() {
+                conn.execute(
+                    "UPDATE logbooks SET sync_status=?1, updated_at=?2 WHERE id=?3 AND student_nrp=?4",
+                    params![LogbookSyncStatus::Conflict.as_db_str(), now, id, nrp],
+                )?;
+                return Ok(true);
+            }
+            entry.id = id as u64;
+            entry.updated_at = now;
+            conn.execute(
+                "UPDATE logbooks SET minggu=?1, tanggal=?2, jam_mulai=?3, jam_selesai=?4,
+                    kegiatan=?5, sesuai_matkul=?6, matkul_terkait=?7, pernyataan_kebenaran=?8,
+                    status_simpan=?9, file_progres=?10, file_foto=?11, updated_at=?12
+                 WHERE id=?13 AND student_nrp=?14",
+                params![
+                    entry.minggu,
+                    entry.tanggal,
+                    entry.jam_mulai,
+                    entry.jam_selesai,
+                    entry.kegiatan,
+                    entry.sesuai_matkul as i64,
+                    entry.matkul_terkait,
+                    entry.pernyataan_kebenaran as i64,
+                    status_to_db(entry.status_simpan),
+                    entry.file_progres,
+                    entry.file_foto,
+                    entry.updated_at,
+                    entry.id,
+                    nrp,
+                ],
+            )?;
+            return Ok(false);
+        }
+
+        let matching_local = conn
+            .query_row(
+                "SELECT id FROM logbooks WHERE student_nrp=?1 AND portal_id IS NULL
+             AND tanggal=?2 AND jam_mulai=?3 AND jam_selesai=?4 AND kegiatan=?5 LIMIT 1",
+                params![
+                    nrp,
+                    entry.tanggal,
+                    entry.jam_mulai,
+                    entry.jam_selesai,
+                    entry.kegiatan
+                ],
+                |row| row.get::<_, i64>(0),
+            )
+            .ok();
+        if let Some(id) = matching_local {
+            if let Some(portal_id) = entry.portal_id {
+                conn.execute(
+                    "UPDATE logbooks SET portal_id=?1, sync_status=?2, file_progres=?3, file_foto=?4,
+                        updated_at=?5 WHERE id=?6 AND student_nrp=?7",
+                    params![portal_id, LogbookSyncStatus::Synced.as_db_str(), entry.file_progres,
+                        entry.file_foto, now, id, nrp],
+                )?;
+            }
+            return Ok(false);
+        }
+
+        conn.execute(
+            "INSERT INTO logbooks(student_nrp, portal_id, minggu, tanggal, jam_mulai, jam_selesai,
+                kegiatan, sesuai_matkul, matkul_terkait, pernyataan_kebenaran, status_simpan,
+                file_progres, file_foto, sync_status, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)",
+            params![
+                nrp,
+                entry.portal_id,
+                entry.minggu,
+                entry.tanggal,
+                entry.jam_mulai,
+                entry.jam_selesai,
+                entry.kegiatan,
+                entry.sesuai_matkul as i64,
+                entry.matkul_terkait,
+                entry.pernyataan_kebenaran as i64,
+                status_to_db(entry.status_simpan),
+                entry.file_progres,
+                entry.file_foto,
+                LogbookSyncStatus::PortalImported.as_db_str(),
+                now
+            ],
+        )?;
+        Ok(false)
     }
 
     pub fn delete(&self, nrp: &str, id: u64) -> Result<()> {
@@ -296,6 +429,7 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<LogbookEntry> {
 
     Ok(LogbookEntry {
         id: id as u64,
+        portal_id: row.get(15)?,
         minggu: minggu as u32,
         tanggal: row.get(2)?,
         jam_mulai: row.get(3)?,
@@ -332,6 +466,7 @@ mod tests {
     fn entry(kegiatan: &str) -> LogbookEntry {
         LogbookEntry {
             id: 0,
+            portal_id: None,
             minggu: 1,
             tanggal: "2026-12-30".to_string(),
             jam_mulai: "08:00".to_string(),
@@ -406,6 +541,39 @@ mod tests {
             let user = db.get_local_user(username).unwrap().unwrap();
             assert_eq!(user.1, role);
         }
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn portal_entry_upsert_is_idempotent_and_preserves_local_edit() {
+        let (db, path) = temp_db();
+        db.ensure_student("3224600033", "Test Mahasiswa Portal")
+            .unwrap();
+
+        let mut portal = entry("Aktivitas portal");
+        portal.portal_id = Some("portal-123".to_string());
+        portal.sync_status = LogbookSyncStatus::PortalImported;
+
+        assert!(
+            !db.upsert_portal_entry("3224600033", portal.clone())
+                .unwrap()
+        );
+        assert!(
+            !db.upsert_portal_entry("3224600033", portal.clone())
+                .unwrap()
+        );
+        assert_eq!(db.list_by_student("3224600033").unwrap().len(), 1);
+
+        let mut local = db.list_by_student("3224600033").unwrap().remove(0);
+        local.kegiatan = "Aktivitas sudah diedit lokal".to_string();
+        local.sync_status = LogbookSyncStatus::Synced;
+        db.update("3224600033", local).unwrap();
+
+        assert!(db.upsert_portal_entry("3224600033", portal).unwrap());
+        let result = db.list_by_student("3224600033").unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].kegiatan, "Aktivitas sudah diedit lokal");
 
         let _ = std::fs::remove_file(path);
     }

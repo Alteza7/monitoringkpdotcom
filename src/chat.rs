@@ -117,6 +117,41 @@ pub fn kotak_ketik(ui: &mut egui::Ui, draf: &mut String) -> bool {
     enter
 }
 
+pub fn gelembung_readonly(ui: &mut egui::Ui, isi: &str, umur: Option<f32>) {
+    let t = umur.map_or(1.0, |u| (u / 0.7).clamp(0.0, 1.0));
+    let e = if t >= 1.0 {
+        1.0
+    } else {
+        1.0 - (-8.0 * t).exp() * (14.0 * t).cos()
+    };
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+        ui.add_space(4.0 + ((1.0 - e) * 90.0).max(0.0));
+        egui::Frame::new()
+            .fill(theme::surface_hover())
+            .corner_radius(egui::CornerRadius {
+                nw: 20,
+                ne: 20,
+                sw: 20,
+                se: 6,
+            })
+            .inner_margin(Margin::symmetric(
+                16,
+                (6.0 + 6.0 * e).clamp(0.0, 18.0) as i8,
+            ))
+            .show(ui, |ui| {
+                ui.set_max_width((ui.available_width() - 24.0).max(80.0));
+                ui.add(
+                    egui::Label::new(berformat_ukuran(isi, 15.0))
+                        .wrap()
+                        .halign(egui::Align::LEFT),
+                );
+            });
+    });
+}
+
 pub fn gelembung(ui: &mut egui::Ui, isi: &str, umur: Option<f32>, nomor: usize) -> bool {
     let t = umur.map_or(1.0, |u| (u / 0.7).clamp(0.0, 1.0));
     let e = if t >= 1.0 {

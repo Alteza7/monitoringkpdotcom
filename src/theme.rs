@@ -83,7 +83,7 @@ pub fn apply_theme(ctx: &egui::Context) {
     } else {
         egui::Theme::Dark
     });
-    sync_title_bar(ctx);
+    sync_title_bar(ctx, 0);
     let theme = if is_light() {
         egui::Theme::Light
     } else {
@@ -440,9 +440,11 @@ pub fn paint_fade(ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
-/// Samakan warna title bar Windows dengan tema aplikasi.
-pub fn sync_title_bar(ctx: &egui::Context) {
-    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if is_light() {
+/// Windows kadang baru menggambar ulang title bar jika temanya benar-benar berubah,
+/// jadi pada frame ke-3 dikirim tema kebalikannya dulu.
+pub fn sync_title_bar(ctx: &egui::Context, frame: u8) {
+    let terang = is_light() != (frame == 3);
+    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if terang {
         egui::SystemTheme::Light
     } else {
         egui::SystemTheme::Dark

@@ -58,6 +58,30 @@ pub struct MockRepository {
 }
 
 impl MockRepository {
+    pub fn for_authenticated_student(nama: &str, nrp: &str) -> Result<Self, String> {
+        let sqlite = LogbookDatabase::open(DEFAULT_DB_PATH).map_err(|error| error.to_string())?;
+        sqlite
+            .ensure_student(nrp, nama)
+            .map_err(|error| error.to_string())?;
+        let mut db = seed_dummy_db();
+        db.identitas.nama = nama.to_string();
+        db.identitas.nrp = nrp.to_string();
+        db.logbooks = sqlite
+            .list_by_student(nrp)
+            .map_err(|error| error.to_string())?;
+        db.documents.clear();
+        db.notes.clear();
+        db.activities.clear();
+        db.accounts.clear();
+        Ok(Self {
+            storage_path: PathBuf::new(),
+            db,
+            last_storage_note: format!("Profil CAS terverifikasi untuk NRP {nrp}"),
+            sqlite: Some(sqlite),
+            student_nrp: Some(nrp.to_string()),
+        })
+    }
+
     pub fn load_or_seed(storage_path: impl AsRef<Path>) -> Self {
         let path = storage_path.as_ref().to_path_buf();
         if path.exists() {
@@ -308,6 +332,9 @@ impl LogbookRepository for MockRepository {
     }
 
     fn save(&self) -> Result<(), String> {
+        if self.storage_path.as_os_str().is_empty() {
+            return Ok(());
+        }
         if let Some(parent) = self.storage_path.parent()
             && !parent.as_os_str().is_empty()
         {
@@ -368,6 +395,7 @@ fn seed_dummy_db() -> AppDatabase {
         logbooks: vec![
             LogbookEntry {
                 id: 101,
+                portal_id: None,
                 minggu: 1,
                 tanggal: "2026-12-21".to_string(),
                 jam_mulai: "08:00".to_string(),
@@ -385,6 +413,7 @@ fn seed_dummy_db() -> AppDatabase {
             },
             LogbookEntry {
                 id: 102,
+                portal_id: None,
                 minggu: 1,
                 tanggal: "2026-12-22".to_string(),
                 jam_mulai: "08:15".to_string(),
@@ -402,6 +431,7 @@ fn seed_dummy_db() -> AppDatabase {
             },
             LogbookEntry {
                 id: 103,
+                portal_id: None,
                 minggu: 1,
                 tanggal: "2026-12-23".to_string(),
                 jam_mulai: "08:00".to_string(),
@@ -419,6 +449,7 @@ fn seed_dummy_db() -> AppDatabase {
             },
             LogbookEntry {
                 id: 104,
+                portal_id: None,
                 minggu: 1,
                 tanggal: "2026-12-24".to_string(),
                 jam_mulai: "09:00".to_string(),
@@ -436,6 +467,7 @@ fn seed_dummy_db() -> AppDatabase {
             },
             LogbookEntry {
                 id: 105,
+                portal_id: None,
                 minggu: 2,
                 tanggal: "2026-12-28".to_string(),
                 jam_mulai: "08:00".to_string(),
@@ -453,6 +485,7 @@ fn seed_dummy_db() -> AppDatabase {
             },
             LogbookEntry {
                 id: 106,
+                portal_id: None,
                 minggu: 2,
                 tanggal: "2026-12-30".to_string(),
                 jam_mulai: "08:00".to_string(),
@@ -612,5 +645,71 @@ impl MockRepository {
         self.student_nrp = Some(nrp.to_string());
 
         self
+    }
+
+    pub fn sync_portal_entries(
+        &mut self,
+        entries: &[crate::portal::PortalLogbookEntry],
+    ) -> Result<(usize, usize), String> {
+        let (sqlite, nrp) = match (&self.sqlite, &self.student_nrp) {
+            (Some(sqlite), Some(nrp)) => (sqlite, nrp.clone()),
+            _ => return Err("Database mahasiswa belum terikat.".to_string()),
+        };
+
+        let mut imported = 0usize;
+        let mut conflicts = 0usize;
+        for entry in entries {
+            let mut local = LogbookEntry {
+                id: 0,
+                portal_id: entry.portal_id.clone(),
+                minggu: entry
+                    .minggu
+                    .as_deref()
+                    .and_then(|value| value.parse::<u32>().ok())
+                    .unwrap_or(1),
+                tanggal: crate::portal::normalize_portal_date(entry.tanggal.clone())
+                    .unwrap_or_else(|| String::new()),
+                jam_mulai: crate::portal::normalize_portal_time(entry.jam_mulai.clone())
+                    .unwrap_or_else(|| String::new()),
+                jam_selesai: crate::portal::normalize_portal_time(entry.jam_selesai.clone())
+                    .unwrap_or_else(|| String::new()),
+                kegiatan: entry.kegiatan.clone().unwrap_or_else(|| String::new()),
+                sesuai_matkul: entry
+                    .sesuai_kuliah
+                    .as_deref()
+                    .map(|value| {
+                        let value = value.to_ascii_lowercase();
+                        value.contains("ya") || value == "1"
+                    })
+                    .unwrap_or(false),
+                matkul_terkait: entry.mata_kuliah.clone().unwrap_or_default(),
+                pernyataan_kebenaran: true,
+                status_simpan: LogbookStatus::Tersimpan,
+                file_progres: entry.file_progres.clone(),
+                file_foto: entry.file_foto.clone(),
+                sync_status: LogbookSyncStatus::PortalImported,
+                created_at: String::new(),
+                updated_at: String::new(),
+            };
+            if local.tanggal.is_empty() || local.kegiatan.trim().is_empty() {
+                continue;
+            }
+            if local.jam_mulai.is_empty() {
+                local.jam_mulai = "08:00".to_string();
+            }
+            if local.jam_selesai.is_empty() {
+                local.jam_selesai = "17:00".to_string();
+            }
+            match sqlite.upsert_portal_entry(&nrp, local) {
+                Ok(true) => conflicts += 1,
+                Ok(false) => imported += 1,
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+
+        self.db.logbooks = sqlite
+            .list_by_student(&nrp)
+            .map_err(|error| error.to_string())?;
+        Ok((imported, conflicts))
     }
 }

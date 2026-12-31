@@ -5,6 +5,8 @@ mod database;
 mod form;
 mod models;
 mod monitor;
+mod monitoring_api_client;
+mod monitoring_types;
 mod portal;
 mod repository;
 mod theme;
@@ -14,6 +16,7 @@ mod widgets;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    dotenvy::dotenv().ok(); // periode logbook PENS_LOGBOOK_* dibaca dari .env
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Monitoring KP")

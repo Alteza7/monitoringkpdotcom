@@ -171,6 +171,8 @@ impl LogbookSyncStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogbookEntry {
     pub id: u64,
+    #[serde(default)]
+    pub portal_id: Option<String>,
     pub minggu: u32,
     pub tanggal: String,
     pub jam_mulai: String,
