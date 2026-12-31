@@ -3,7 +3,7 @@ use super::tables::{
 };
 use super::{App, MAX_WEEK, NavSection, PortalTableAction, tanggal_indo, today};
 use crate::ui::{theme, widgets, widgets::pop};
-use eframe::egui::{self, Color32, Margin, RichText, Stroke, Vec2};
+use eframe::egui::{self, Margin, RichText, Stroke};
 use monitoringkpdotcom::portal;
 
 impl App {
@@ -255,17 +255,7 @@ impl App {
                         self.active_section = section;
                     }
                     let selected = self.active_section == section;
-                    let color = if selected { theme::bg() } else { theme::text() };
-                    let btn =
-                        egui::Button::new(RichText::new(section.label()).size(13.5).color(color))
-                            .fill(if selected {
-                                theme::text()
-                            } else {
-                                Color32::TRANSPARENT
-                            })
-                            .corner_radius(egui::CornerRadius::same(99))
-                            .min_size(Vec2::new(78.0, 34.0));
-                    if ui.add(btn).clicked() {
+                    if theme::pill_button(ui, section.label(), selected).clicked() {
                         self.active_section = section;
                     }
                 }
@@ -312,7 +302,7 @@ impl App {
         if let Some(msg) = self.notice.clone() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(msg).size(12.0).color(theme::muted()));
-                if ui.small_button("Tutup").clicked() {
+                if theme::secondary_button(ui, "Tutup").clicked() {
                     self.notice = None;
                 }
             });
@@ -331,10 +321,13 @@ impl App {
         );
         ui.add_space(8.0);
         self.render_status(ui);
-        render_ringkasan(ui, self.pens_entries.as_deref(), self.pens_week);
+        let umur = self.umur;
+        pop(ui, 0, umur, |ui| {
+            render_ringkasan(ui, self.pens_entries.as_deref(), self.pens_week);
+        });
         ui.add_space(12.0);
-        self.render_pens_submit_card(ui);
-        pop(ui, 1, self.umur, |ui| {
+        pop(ui, 1, umur, |ui| self.render_pens_submit_card(ui));
+        pop(ui, 2, umur, |ui| {
             theme::window_card(ui, "Pengumuman", None, |ui| self.monitor.daftar(ui, 3));
         });
     }
@@ -355,6 +348,8 @@ impl App {
                 .collect::<Vec<_>>()
         });
         let mut action = None;
+        let umur = self.umur;
+        pop(ui, 0, umur, |ui| {
         theme::window_card(ui, "Daftar Logbook Harian", None, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Cari:");
@@ -381,8 +376,9 @@ impl App {
                 }
             }
         });
-         if let Some(form_ctx) = &self.pens_form_ctx {
-            render_catatan(ui, &form_ctx.catatan);
+        });
+        if let Some(form_ctx) = &self.pens_form_ctx {
+            render_catatan(ui, &form_ctx.catatan, umur);
         }
         match action {
             Some(PortalTableAction::OpenFoto { url, title }) => {
@@ -464,9 +460,10 @@ impl App {
     }
 }
 
-fn render_catatan(ui: &mut egui::Ui, daftar: &[portal::PortalCatatan]) {
-    for catatan in daftar {
+fn render_catatan(ui: &mut egui::Ui, daftar: &[portal::PortalCatatan], umur: Option<f32>) {
+    for (nomor, catatan) in daftar.iter().enumerate() {
         ui.add_space(12.0);
+        pop(ui, nomor + 1, umur, |ui| {
         theme::window_card(ui, &catatan.judul, None, |ui| {
             for baris in &catatan.baris {
                 egui::Frame::new()
@@ -481,6 +478,7 @@ fn render_catatan(ui: &mut egui::Ui, daftar: &[portal::PortalCatatan]) {
                         );
                     });
             }
+        });
         });
     }
 }

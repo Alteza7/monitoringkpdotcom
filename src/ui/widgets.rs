@@ -19,9 +19,10 @@ pub fn chevron(ui: &mut egui::Ui, kanan: bool, aktif: bool) -> bool {
     };
     if t > 0.0 {
         ui.painter()
-            .circle_filled(c, 14.0 * t, theme::surface_hover());
+            .circle_filled(c, 14.0 * membal(t), theme::surface_hover());
     }
     let d = if kanan { 1.0 } else { -1.0 };
+    let c = c + Vec2::new(2.0 * d * membal(t), 0.0);
     for y in [-5.0, 5.0] {
         ui.painter().line_segment(
             [c + Vec2::new(-2.5 * d, y), c + Vec2::new(2.5 * d, 0.0)],
@@ -206,24 +207,58 @@ pub fn kalender(ui: &mut egui::Ui, tgl: &mut Tanggal, buka: &mut bool) {
         });
 }
 
-pub fn pop(ui: &mut egui::Ui, urutan: usize, umur: Option<f32>, isi: impl FnOnce(&mut egui::Ui)) {
-    let t = umur.map_or(1.0, |u| {
-        ((u - urutan.min(8) as f32 * 0.06) / 0.7).clamp(0.0, 1.0)
-    });
-    let e = if t >= 1.0 {
+/// Lama maksimum seluruh pop bergantian, dalam detik.
+pub const LAMA_POP: f32 = 1.1;
+
+/// Kurva pegas 0..1: melewati 1 sebentar lalu diam.
+pub fn pegas(t: f32) -> f32 {
+    if t >= 1.0 {
         1.0
     } else {
         1.0 - (-8.0 * t).exp() * (14.0 * t).cos()
-    };
-    let skala = 0.82 + 0.18 * e;
+    }
+}
+
+/// Menambah pantulan pada animasi hover 0..1.
+pub fn membal(t: f32) -> f32 {
+    t + (t * std::f32::consts::PI).sin() * 0.5
+}
+
+/// Satu langkah pegas menuju target. Mengembalikan true selama masih bergerak.
+pub fn pegas_langkah(
+    nilai: &mut f32,
+    laju: &mut f32,
+    target: f32,
+    dt: f32,
+    (kaku, redam): (f32, f32),
+    halus: f32,
+) -> bool {
+    *laju += ((target - *nilai) * kaku - *laju * redam) * dt;
+    *nilai += *laju * dt;
+    if (target - *nilai).abs() > halus || laju.abs() > halus * 10.0 {
+        true
+    } else {
+        *nilai = target;
+        *laju = 0.0;
+        false
+    }
+}
+
+pub fn pop(ui: &mut egui::Ui, urutan: usize, umur: Option<f32>, isi: impl FnOnce(&mut egui::Ui)) {
+    const DURASI: f32 = 0.65;
+    const JEDA_PER_ELEMEN: f32 = 0.05;
+    let t = umur.map_or(1.0, |u| {
+        ((u - urutan.min(8) as f32 * JEDA_PER_ELEMEN) / DURASI).clamp(0.0, 1.0)
+    });
+    let e = pegas(t);
+    let skala = 0.86 + 0.14 * e;
 
     let id = ui.id().with(("pop", urutan));
     let pusat = ui
         .data(|d| d.get_temp::<egui::Rect>(id))
         .map_or(ui.cursor().min, |r| r.center());
-    let geser = pusat.to_vec2() * (1.0 - skala) + egui::vec2(0.0, (1.0 - e) * 36.0);
+    let geser = pusat.to_vec2() * (1.0 - skala) + egui::vec2(0.0, (1.0 - e) * 28.0);
 
-    // Transformasi hanya dipakai selama animasi; setelah selesai digambar biasa
     let hasil = if t >= 1.0 {
         ui.scope(isi)
     } else {
@@ -233,4 +268,8 @@ pub fn pop(ui: &mut egui::Ui, urutan: usize, umur: Option<f32>, isi: impl FnOnce
         })
     };
     ui.data_mut(|d| d.insert_temp(id, hasil.response.rect));
+    if t < 1.0 {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(16));
+    }
 }

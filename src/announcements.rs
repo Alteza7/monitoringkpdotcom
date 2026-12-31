@@ -27,13 +27,7 @@ pub enum SheetResponse {
         index: usize,
         row: usize,
         item: Pengumuman,
-        outcome: MutationOutcome,
-    },
-    Restored {
-        index: usize,
-        row: usize,
-        item: Pengumuman,
-        outcome: MutationOutcome,
+        outcome: std::result::Result<(), String>,
     },
 }
 

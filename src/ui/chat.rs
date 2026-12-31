@@ -1,4 +1,5 @@
 use crate::ui::theme;
+use crate::ui::widgets::{membal, pegas};
 use eframe::egui::{
     self, FontFamily, FontId, Key, Margin, Modifiers,
     text::{CCursor, CCursorRange, LayoutJob, TextFormat},
@@ -118,15 +119,7 @@ pub fn kotak_ketik(ui: &mut egui::Ui, draf: &mut String) -> bool {
 }
 
 pub fn gelembung_readonly(ui: &mut egui::Ui, isi: &str, umur: Option<f32>) {
-    let t = umur.map_or(1.0, |u| (u / 0.7).clamp(0.0, 1.0));
-    let e = if t >= 1.0 {
-        1.0
-    } else {
-        1.0 - (-8.0 * t).exp() * (14.0 * t).cos()
-    };
-    if t < 1.0 {
-        ui.ctx().request_repaint();
-    }
+    let e = kemajuan_masuk(ui, umur);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
         ui.add_space(4.0 + ((1.0 - e) * 90.0).max(0.0));
         egui::Frame::new()
@@ -152,16 +145,14 @@ pub fn gelembung_readonly(ui: &mut egui::Ui, isi: &str, umur: Option<f32>) {
     });
 }
 
-pub fn gelembung(ui: &mut egui::Ui, isi: &str, umur: Option<f32>, nomor: usize) -> bool {
-    let t = umur.map_or(1.0, |u| (u / 0.7).clamp(0.0, 1.0));
-    let e = if t >= 1.0 {
-        1.0
-    } else {
-        1.0 - (-8.0 * t).exp() * (14.0 * t).cos()
-    };
-    if t < 1.0 {
-        ui.ctx().request_repaint();
-    }
+pub fn gelembung(
+    ui: &mut egui::Ui,
+    isi: &str,
+    umur: Option<f32>,
+    nomor: usize,
+    boleh_hapus: bool,
+) -> bool {
+    let e = kemajuan_masuk(ui, umur);
     let balon = ui
         .with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
             ui.add_space(4.0 + ((1.0 - e) * 90.0).max(0.0));
@@ -189,7 +180,16 @@ pub fn gelembung(ui: &mut egui::Ui, isi: &str, umur: Option<f32>, nomor: usize) 
                 .rect
         })
         .inner;
-    tombol_hapus(ui, balon, nomor)
+    boleh_hapus && tombol_hapus(ui, balon, nomor)
+}
+
+fn kemajuan_masuk(ui: &egui::Ui, umur: Option<f32>) -> f32 {
+    let t = umur.map_or(1.0, |u| (u / 0.7).clamp(0.0, 1.0));
+    if t < 1.0 {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(16));
+    }
+    pegas(t)
 }
 
 fn tombol_hapus(ui: &mut egui::Ui, balon: egui::Rect, nomor: usize) -> bool {
@@ -213,7 +213,7 @@ fn tombol_hapus(ui: &mut egui::Ui, balon: egui::Rect, nomor: usize) -> bool {
     let sentuh = ui
         .ctx()
         .animate_bool_with_time(id.with("sentuh"), resp.hovered(), 0.12);
-    let skala = t + (t * std::f32::consts::PI).sin() * 0.3 + 0.12 * sentuh;
+    let skala = membal(t) * (1.0 + 0.12 * membal(sentuh));
 
     let p = ui.painter();
     let latar = if resp.hovered() {
@@ -247,7 +247,12 @@ fn tombol_hapus(ui: &mut egui::Ui, balon: egui::Rect, nomor: usize) -> bool {
     resp.on_hover_text("Hapus pengumuman").clicked()
 }
 
-pub fn tab_pengumuman(ui: &mut egui::Ui, tepi: f32, tengah_y: f32, pantul: f32) -> egui::Response {
+pub fn tab_pengumuman(
+    ui: &mut egui::Ui,
+    tepi: f32,
+    tengah_y: f32,
+    pantul: f32,
+) -> egui::Response {
     let id = egui::Id::new("tab_chat");
     let rect = egui::Rect::from_min_max(
         egui::pos2(tepi - 48.0, tengah_y - 38.0),
@@ -259,7 +264,7 @@ pub fn tab_pengumuman(ui: &mut egui::Ui, tepi: f32, tengah_y: f32, pantul: f32) 
     let aktif = resp.hovered() || resp.dragged();
     let t = ui.ctx().animate_bool_with_time(id, aktif, 0.18);
 
-    let lebar = 36.0 + 10.0 * t + pantul;
+    let lebar = 36.0 + 10.0 * membal(t) + pantul;
     let badan = egui::Rect::from_min_max(egui::pos2(tepi - lebar, rect.top()), rect.right_bottom());
     let sudut = egui::CornerRadius {
         nw: 24,
@@ -299,6 +304,7 @@ pub fn tab_pengumuman(ui: &mut egui::Ui, tepi: f32, tengah_y: f32, pantul: f32) 
         warna,
         egui::Stroke::NONE,
     ));
+    // Titik bergelombang saat disentuh
     let waktu = ui.input(|i| i.time) as f32;
     for (n, x) in [-5.5, 0.0, 5.5].into_iter().enumerate() {
         let naik = (waktu * 9.0 - n as f32 * 0.9).sin().max(0.0) * 3.0 * t;

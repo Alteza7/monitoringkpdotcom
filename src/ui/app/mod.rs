@@ -3,7 +3,7 @@ mod pens_sync;
 pub mod tables;
 mod viewers;
 
-use crate::ui::{auth, auth::LoginForm, form::LogbookForm, monitor::Monitor, theme};
+use crate::ui::{auth, auth::LoginForm, form::LogbookForm, monitor::Monitor, theme, widgets::LAMA_POP};
 use eframe::egui::{self, Margin};
 use monitoringkpdotcom::announcements::SheetResponse;
 use monitoringkpdotcom::core::models::{Role, Session};
@@ -201,7 +201,7 @@ pub struct App {
     pub(super) frame_awal: u8,
     pub(super) active_section: NavSection,
     pub(super) notice: Option<String>,
-    pub(super) tampilan: Option<(NavSection, u32)>,
+    pub(super) tampilan: Option<(NavSection, u32, bool)>,
     pub(super) muncul: f64,
     pub(super) umur: Option<f32>,
     pub(super) zoom: theme::Zoom,
@@ -381,14 +381,20 @@ impl eframe::App for App {
             return;
         }
 
-        let kunci = (self.active_section, self.pens_week);
+        // Ikut pop lagi saat data portal selesai dimuat
+        let kunci = (
+            self.active_section,
+            self.pens_week,
+            self.pens_entries.is_some(),
+        );
         if self.tampilan != Some(kunci) {
             self.tampilan = Some(kunci);
             self.muncul = now;
         }
-        self.umur = Some((now - self.muncul) as f32).filter(|u| *u < 1.2);
+        self.umur = Some((now - self.muncul) as f32).filter(|u| *u < LAMA_POP);
         if self.umur.is_some() {
-            ui.ctx().request_repaint();
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
         }
 
         let central_frame = egui::Frame::new()

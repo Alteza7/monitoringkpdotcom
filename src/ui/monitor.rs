@@ -1,4 +1,4 @@
-use crate::ui::widgets::pop;
+use crate::ui::widgets::{LAMA_POP, pegas_langkah, pop};
 use crate::ui::{chat, theme};
 use eframe::egui::{self, Margin, RichText, Vec2};
 use monitoringkpdotcom::announcements::{
@@ -20,7 +20,6 @@ const LEBAR_MAKS: f32 = 560.0;
 const DEFAULT_LOGBOOK_LIMIT: usize = 200;
 const BATAS_URUNG: f64 = 5.0;
 
-#[cfg(test)]
 fn pulihkan_pesan(
     pesan: &mut Vec<Pengumuman>,
     sampah: &mut Vec<(usize, Pengumuman)>,
@@ -29,6 +28,32 @@ fn pulihkan_pesan(
     let index = index.min(pesan.len());
     pesan.insert(index, terhapus);
     Some(index)
+}
+
+fn tambah_pesan_lokal(pesan: &mut Vec<Pengumuman>, isi: String) -> usize {
+    let index = pesan.len();
+    pesan.push(Pengumuman { isi, row: None });
+    index
+}
+
+fn hapus_pesan_tidak_tersimpan(pesan: &mut Vec<Pengumuman>, isi: &str) -> Option<usize> {
+    let index = pesan
+        .iter()
+        .rposition(|item| item.row.is_none() && item.isi == isi)?;
+    pesan.remove(index);
+    Some(index)
+}
+
+fn ambil_hapus_kedaluwarsa(
+    sampah: &mut Vec<(usize, Pengumuman)>,
+    waktu_hapus: f64,
+    pengumuman_pending: usize,
+    now: f64,
+) -> Option<(usize, Pengumuman)> {
+    if pengumuman_pending > 0 || now - waktu_hapus < BATAS_URUNG {
+        return None;
+    }
+    sampah.pop()
 }
 
 type OverviewResult = Result<FetchOutcome<MonitoringOverviewResponse>, String>;
@@ -89,6 +114,7 @@ pub struct Monitor {
     pesan: Vec<Pengumuman>,
     pengumuman_error: Option<String>,
     pengumuman_sheet_error: Option<String>,
+    notifikasi: Option<(String, f64)>,
     pengumuman_tx: Sender<SheetResponse>,
     pengumuman_rx: Receiver<SheetResponse>,
     pengumuman_pending: usize,
@@ -142,6 +168,7 @@ impl Monitor {
             pesan,
             pengumuman_error: None,
             pengumuman_sheet_error: None,
+            notifikasi: None,
             pengumuman_tx,
             pengumuman_rx,
             pengumuman_pending,
@@ -160,20 +187,15 @@ impl Monitor {
         (tx, rx, self.pengumuman_pending)
     }
 
-    fn kirim(&mut self) {
+    fn kirim(&mut self, now: f64) {
         if self.draf.trim().is_empty() {
             return;
         }
+        self.pengumuman_sheet_error = None;
         let isi = self.draf.trim().to_string();
-        self.pesan.insert(
-            0,
-            Pengumuman {
-                isi: isi.clone(),
-                row: None,
-            },
-        );
         self.draf.clear();
-        self.simpan();
+        let index = tambah_pesan_lokal(&mut self.pesan, isi.clone());
+        self.terkirim = Some((index, now));
         self.pengumuman_pending += 1;
         self.start_pengumuman_post(isi);
     }
@@ -213,57 +235,14 @@ impl Monitor {
                 .enable_all()
                 .build()
             {
-                Ok(runtime) => runtime.block_on(async {
-                    match announcements::hapus_pengumuman(row).await {
-                        Err(error) => MutationOutcome::Rejected(format!(
-                            "Gagal menghapus pesan dari Google Sheets: {error}"
-                        )),
-                        Ok(()) => match announcements::get_pengumuman().await {
-                            Ok(items) => MutationOutcome::Applied(items),
-                            Err(error) => MutationOutcome::AppliedWithoutRefresh(format!(
-                                "Pesan terhapus dari Google Sheets, tetapi daftar gagal dimuat ulang: {error}"
-                            )),
-                        },
-                    }
-                }),
-                Err(error) => MutationOutcome::Rejected(format!(
-                    "Runtime jaringan gagal dibuat: {error}"
-                )),
+                Ok(runtime) => runtime
+                    .block_on(announcements::hapus_pengumuman(row))
+                    .map_err(|error| {
+                        format!("Gagal menghapus pesan dari Google Sheets: {error}")
+                    }),
+                Err(error) => Err(format!("Runtime jaringan gagal dibuat: {error}")),
             };
             let _ = sender.send(SheetResponse::Deleted {
-                index,
-                row,
-                item,
-                outcome,
-            });
-        });
-    }
-
-    fn start_pengumuman_restore(&self, index: usize, item: Pengumuman, row: usize) {
-        let sender = self.pengumuman_tx.clone();
-        thread::spawn(move || {
-            let outcome = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(runtime) => runtime.block_on(async {
-                    match announcements::pulihkan_pengumuman(row, &item.isi).await {
-                        Err(error) => MutationOutcome::Rejected(format!(
-                            "Gagal memulihkan pesan ke Google Sheets: {error}"
-                        )),
-                        Ok(()) => match announcements::get_pengumuman().await {
-                            Ok(items) => MutationOutcome::Applied(items),
-                            Err(error) => MutationOutcome::AppliedWithoutRefresh(format!(
-                                "Pesan dipulihkan ke Google Sheets, tetapi daftar gagal dimuat ulang: {error}"
-                            )),
-                        },
-                    }
-                }),
-                Err(error) => MutationOutcome::Rejected(format!(
-                    "Runtime jaringan gagal dibuat: {error}"
-                )),
-            };
-            let _ = sender.send(SheetResponse::Restored {
                 index,
                 row,
                 item,
@@ -280,163 +259,88 @@ impl Monitor {
         }
     }
 
-    fn adjust_older_trash_after_delete(&mut self, row: usize) {
-        let latest = self.sampah.len().checked_sub(1);
-        for (index, (_, item)) in self.sampah.iter_mut().enumerate() {
-            if Some(index) == latest {
-                continue;
-            }
-            if let Some(current_row) = item.row.filter(|current_row| *current_row > row) {
-                item.row = Some(current_row - 1);
-            }
+    fn adjust_sent_index_after_remove(&mut self, index: usize) {
+        if let Some((sent_index, sent_at)) = self.terkirim {
+            self.terkirim = if sent_index == index {
+                None
+            } else if sent_index > index {
+                Some((sent_index - 1, sent_at))
+            } else {
+                Some((sent_index, sent_at))
+            };
         }
     }
 
-    fn adjust_rows_after_restore(&mut self, row: usize) {
-        for item in &mut self.pesan {
-            if let Some(current_row) = item.row.filter(|current_row| *current_row >= row) {
-                item.row = Some(current_row + 1);
-            }
-        }
-        for (_, item) in &mut self.sampah {
-            if let Some(current_row) = item.row.filter(|current_row| *current_row >= row) {
-                item.row = Some(current_row + 1);
-            }
-        }
-    }
-
-    fn adjust_trash_rows_after_restore(&mut self, row: usize) {
-        for (_, item) in &mut self.sampah {
-            if let Some(current_row) = item.row.filter(|current_row| *current_row >= row) {
-                item.row = Some(current_row + 1);
-            }
-        }
-    }
-
-    fn message_index_for_row(&self, row: usize) -> usize {
-        self.pesan
-            .iter()
-            .position(|item| item.row.is_some_and(|current_row| current_row >= row))
-            .unwrap_or(self.pesan.len())
-    }
-
-    fn remove_restored_trash(&mut self, row: usize) {
-        let matches_latest = self
-            .sampah
-            .last()
-            .is_some_and(|(_, item)| item.row == Some(row));
-        if matches_latest {
-            self.sampah.pop();
-        }
+    fn apply_sheet_snapshot(&mut self, mut items: Vec<Pengumuman>) {
+        items.retain(|item| {
+            !self.sampah.iter().any(|(_, deleted)| {
+                deleted.row.is_some() && deleted.row == item.row
+            })
+        });
+        self.pesan = items;
+        self.simpan();
     }
 
     fn handle_sheet_response(&mut self, response: SheetResponse, now: f64) {
         self.pengumuman_pending = self.pengumuman_pending.saturating_sub(1);
         match response {
             SheetResponse::Snapshot(Ok(items)) => {
-                self.pesan = items;
+                self.apply_sheet_snapshot(items);
                 self.pengumuman_sheet_error = None;
-                self.simpan();
             }
             SheetResponse::Snapshot(Err(error)) => {
                 self.pengumuman_sheet_error = Some(error);
             }
             SheetResponse::Created { isi, outcome } => match outcome {
                 MutationOutcome::Applied(items) => {
-                    self.pesan = items;
+                    self.apply_sheet_snapshot(items);
                     self.pengumuman_sheet_error = None;
                     if let Some(index) = self.pesan.iter().rposition(|item| item.isi == isi) {
                         self.terkirim = Some((index, now));
                     }
-                    self.simpan();
                 }
                 MutationOutcome::AppliedWithoutRefresh(error) => {
-                    self.pengumuman_sheet_error = Some(error);
-                }
-                MutationOutcome::Rejected(error) => {
-                    if let Some(index) = self
+                    let index = if let Some(index) = self
                         .pesan
                         .iter()
-                        .position(|item| item.row.is_none() && item.isi == isi)
+                        .rposition(|item| item.isi == isi && item.row.is_none())
                     {
-                        self.pesan.remove(index);
+                        index
+                    } else {
+                        self.pesan.push(Pengumuman {
+                            isi,
+                            row: None,
+                        });
+                        self.pesan.len() - 1
+                    };
+                    self.terkirim = Some((index, now));
+                    self.pengumuman_sheet_error = Some(error);
+                    self.simpan();
+                }
+                MutationOutcome::Rejected(error) => {
+                    if hapus_pesan_tidak_tersimpan(&mut self.pesan, &isi).is_some() {
                         self.simpan();
                     }
-                    self.pengumuman_sheet_error = Some(error);
+                    self.terkirim = None;
+                    self.pengumuman_sheet_error = None;
+                    self.notifikasi = Some((format!("Pesan tidak terkirim: {error}"), now));
                 }
             },
             SheetResponse::Deleted {
-                index: _,
+                index,
                 row,
                 item,
                 outcome,
             } => match outcome {
-                MutationOutcome::Applied(items) => {
-                    self.pesan = items;
-                    self.adjust_older_trash_after_delete(row);
-                    self.pengumuman_sheet_error = None;
-                    self.dihapus = None;
-                    self.waktu_hapus = now;
-                    self.simpan();
-                }
-                MutationOutcome::AppliedWithoutRefresh(error) => {
+                Ok(()) => {
                     self.adjust_active_rows_after_delete(row);
-                    self.adjust_older_trash_after_delete(row);
-                    self.pengumuman_sheet_error = Some(error);
-                    self.dihapus = None;
-                    self.waktu_hapus = now;
-                    self.simpan();
-                }
-                MutationOutcome::Rejected(error) => {
-                    let matches_latest = self
-                        .sampah
-                        .last()
-                        .is_some_and(|(_, trashed)| trashed.row == Some(row));
-                    if matches_latest {
-                        self.sampah.pop();
-                    }
-                    let index = self.message_index_for_row(row);
-                    self.pesan.insert(index, item);
-                    self.pengumuman_sheet_error = Some(error);
-                    self.dihapus = None;
-                    self.simpan();
-                }
-            },
-            SheetResponse::Restored {
-                index: _,
-                row,
-                item,
-                outcome,
-            } => match outcome {
-                MutationOutcome::Applied(items) => {
-                    self.pesan = items;
-                    self.remove_restored_trash(row);
-                    self.adjust_trash_rows_after_restore(row);
                     self.pengumuman_sheet_error = None;
-                    if let Some(index) = self
-                        .pesan
-                        .iter()
-                        .position(|item| item.row == Some(row))
-                    {
-                        self.terkirim = Some((index, now));
-                    }
-                    self.waktu_hapus = now;
                     self.simpan();
                 }
-                MutationOutcome::AppliedWithoutRefresh(error) => {
-                    self.remove_restored_trash(row);
-                    self.adjust_rows_after_restore(row);
-                    let mut restored = item;
-                    restored.row = Some(row);
-                    let index = self.message_index_for_row(row);
-                    self.pesan.insert(index, restored);
-                    self.pengumuman_sheet_error = Some(error);
-                    self.terkirim = Some((index, now));
-                    self.waktu_hapus = now;
+                Err(error) => {
+                    self.pesan.insert(index.min(self.pesan.len()), item);
+                    self.notifikasi = Some((format!("Gagal menghapus pesan: {error}"), now));
                     self.simpan();
-                }
-                MutationOutcome::Rejected(error) => {
-                    self.pengumuman_sheet_error = Some(error);
                 }
             },
         }
@@ -448,16 +352,12 @@ impl Monitor {
         }
         let now = ui.input(|i| i.time);
         let umur = (now - self.waktu_hapus).min(BATAS_URUNG);
-        if umur >= BATAS_URUNG && self.pengumuman_pending == 0 {
-            self.sampah.clear();
-            return;
-        }
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(33));
 
         let jumlah = self.sampah.len();
         let mut urung = false;
-        pop(ui, 0, Some(umur as f32).filter(|u| *u < 0.7), |ui| {
+        pop(ui, 0, Some(umur as f32).filter(|u| *u < LAMA_POP), |ui| {
             let kotak = egui::Frame::new()
                 .fill(theme::surface_top())
                 .stroke(egui::Stroke::new(1.0, theme::border_strong()))
@@ -474,10 +374,8 @@ impl Monitor {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             urung = ui
                                 .add_enabled_ui(
-                                    self.pengumuman_pending == 0 && self.dihapus.is_none(),
-                                    |ui| {
-                                    theme::secondary_button(ui, "Urungkan")
-                                    },
+                                    self.dihapus.is_none() && umur < BATAS_URUNG,
+                                    |ui| theme::secondary_button(ui, "Urungkan"),
                                 )
                                 .inner
                                 .clicked()
@@ -497,16 +395,14 @@ impl Monitor {
         ui.add_space(8.0);
 
         if urung {
-            if let Some((index, item)) = self.sampah.last().cloned() {
-                if let Some(row) = item.row {
-                    self.pengumuman_pending += 1;
-                    self.start_pengumuman_restore(index, item, row);
-                } else {
-                    self.pengumuman_sheet_error =
-                        Some("Pesan belum tersinkron ke Google Sheets.".to_string());
-                }
+            if umur < BATAS_URUNG {
+                pulihkan_pesan(&mut self.pesan, &mut self.sampah);
+                self.terkirim = None;
+                self.waktu_hapus = 0.0;
+                self.simpan();
             }
-            ui.ctx().request_repaint();
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
 
@@ -524,6 +420,63 @@ impl Monitor {
         if !self.overview_loaded_once && self.overview_rx.is_none() {
             self.start_overview_fetch(false);
         }
+    }
+
+    fn process_expired_deletion(&mut self, ctx: &egui::Context) {
+        if self.sampah.is_empty() {
+            return;
+        }
+        let now = ctx.input(|input| input.time);
+        let remaining = BATAS_URUNG - (now - self.waktu_hapus);
+        if remaining > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+            return;
+        }
+        let Some((index, item)) = ambil_hapus_kedaluwarsa(
+            &mut self.sampah,
+            self.waktu_hapus,
+            self.pengumuman_pending,
+            now,
+        ) else {
+            return;
+        };
+
+        self.waktu_hapus = 0.0;
+        if let Some(row) = item.row {
+            self.pengumuman_pending += 1;
+            self.start_pengumuman_delete(index, item, row);
+        }
+    }
+
+    fn render_notification(&mut self, ctx: &egui::Context) {
+        let Some((message, started)) = self.notifikasi.as_ref() else {
+            return;
+        };
+        let elapsed = (ctx.input(|input| input.time) - started).max(0.0);
+        if elapsed >= 4.0 {
+            self.notifikasi = None;
+            return;
+        }
+
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        let message = message.clone();
+        egui::Area::new(egui::Id::new("monitor_notification"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -24.0))
+            .show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                egui::Frame::new()
+                    .fill(theme::surface_top())
+                    .stroke(egui::Stroke::new(1.0, theme::border_strong()))
+                    .corner_radius(12)
+                    .inner_margin(Margin::symmetric(16, 10))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("!").strong().color(theme::text()));
+                            ui.label(RichText::new(message).color(theme::text()));
+                        });
+                    });
+            });
     }
 
     pub fn refresh(&mut self) {
@@ -799,6 +752,7 @@ impl Monitor {
                 }
             }
         }
+        self.process_expired_deletion(ctx);
         self.poll_attachment(ctx);
         let mut overview_done = false;
         let mut fetch_selected_after_overview = false;
@@ -814,6 +768,10 @@ impl Monitor {
                         Ok(FetchOutcome::Updated { mut data, etag }) => {
                             // Defense-in-depth: selalu urutkan berdasarkan NRP menaik.
                             data.students.sort_by(|a, b| a.nrp.cmp(&b.nrp));
+                            // Data pertama tiba: kartu pop lagi
+                            if self.overview.is_none() {
+                                self.muncul = None;
+                            }
                             self.overview_etag = etag;
                             self.overview_error = None;
 
@@ -937,20 +895,11 @@ impl Monitor {
 
         if let (true, Some(p)) = (resp.dragged(), pointer) {
             let mentah = layar.right() - p.x + selisih;
-            self.target = if mentah > maks {
-                maks + (mentah - maks) * 0.2
-            } else {
-                mentah.max(0.0)
-            };
+            self.target = mentah.clamp(0.0, maks);
         }
 
         if resp.drag_stopped() {
-            let laju_x = ui.input(|i| i.pointer.velocity().x);
-            let buka = if laju_x > 700.0 {
-                false
-            } else if laju_x < -700.0 {
-                true
-            } else if dari_tab {
+            let buka = if dari_tab {
                 self.target > 100.0
             } else {
                 self.target > LEBAR_MIN * 0.7
@@ -978,13 +927,9 @@ impl Monitor {
             self.target = self.lebar_buka.min(maks);
         }
         let dt = ui.input(|i| i.stable_dt).min(1.0 / 30.0);
-        self.laju += ((self.target - self.lebar) * 260.0 - self.laju * 17.0) * dt;
-        self.lebar += self.laju * dt;
-        if (self.target - self.lebar).abs() > 0.3 || self.laju.abs() > 1.0 {
-            ui.ctx().request_repaint();
-        } else {
-            self.lebar = self.target;
-            self.laju = 0.0;
+        if pegas_langkah(&mut self.lebar, &mut self.laju, self.target, dt, (260.0, 17.0), 0.3) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
 
@@ -1013,12 +958,8 @@ impl Monitor {
                 .add_enabled_ui(boleh_ubah, |ui| chat::kotak_ketik(ui, &mut self.draf))
                 .inner
             {
-                let ada = !self.draf.trim().is_empty();
                 self.draf = self.draf.trim().to_string();
-                self.kirim();
-                if ada {
-                    self.terkirim = Some((0, ui.input(|i| i.time)));
-                }
+                self.kirim(ui.input(|i| i.time));
             }
             if let Some(e) = &self.pengumuman_error {
                 ui.label(e);
@@ -1046,7 +987,9 @@ impl Monitor {
                         let now = ui.input(|i| i.time);
                         let mut diklik = None;
                         let boleh_hapus =
-                            self.pengumuman_pending == 0 && self.dihapus.is_none();
+                            self.pengumuman_pending == 0
+                                && self.dihapus.is_none()
+                                && self.sampah.is_empty();
                         for (i, p) in self.pesan.iter().enumerate().rev() {
                             let umur = self
                                 .terkirim
@@ -1059,12 +1002,7 @@ impl Monitor {
                             let geser = egui::vec2(k * k * 260.0, 0.0);
                             let mut balon = |ui: &mut egui::Ui| {
                                 ui.multiply_opacity(1.0 - k);
-                                if ui
-                                    .add_enabled_ui(boleh_hapus, |ui| {
-                                        chat::gelembung(ui, &p.isi, umur, i)
-                                    })
-                                    .inner
-                                {
+                                if chat::gelembung(ui, &p.isi, umur, i, boleh_hapus) {
                                     diklik = Some(i);
                                 }
                             };
@@ -1081,23 +1019,16 @@ impl Monitor {
                             self.dihapus = Some((i, now));
                         }
                         if let Some((i, mulai)) = self.dihapus {
-                            ui.ctx().request_repaint();
+                            ui.ctx().request_repaint_after(
+                                std::time::Duration::from_millis(16),
+                            );
                             if now - mulai >= 0.28 {
                                 if self.pengumuman_pending == 0 && i < self.pesan.len() {
                                     let item = self.pesan.remove(i);
-                                    if let Some(row) = item.row {
-                                        self.sampah.push((i, item.clone()));
-                                        self.waktu_hapus = now;
-                                        self.pengumuman_pending += 1;
-                                        self.start_pengumuman_delete(i, item, row);
-                                        self.simpan();
-                                    } else {
-                                        self.pesan.insert(i, item);
-                                        self.pengumuman_sheet_error = Some(
-                                            "Pesan belum tersinkron ke Google Sheets, jadi belum bisa dihapus."
-                                                .to_string(),
-                                        );
-                                    }
+                                    self.adjust_sent_index_after_remove(i);
+                                    self.sampah.push((i, item));
+                                    self.waktu_hapus = now;
+                                    self.simpan();
                                 }
                                 self.dihapus = None;
                                 self.terkirim = None;
@@ -1112,6 +1043,9 @@ impl Monitor {
     pub fn show(&mut self, ui: &mut egui::Ui, exit_label: &str) -> bool {
         self.ensure_loaded();
         self.poll(ui.ctx());
+        if self.muncul.is_none() {
+            self.muncul = Some(ui.input(|i| i.time));
+        }
 
         let mut keluar = false;
         let mut clicked_refresh = false;
@@ -1143,7 +1077,8 @@ impl Monitor {
                         "Muat ulang"
                     };
                     if ui
-                        .add_enabled(!refreshing, egui::Button::new(label))
+                        .add_enabled_ui(!refreshing, |ui| theme::secondary_button(ui, label))
+                        .inner
                         .clicked()
                     {
                         clicked_refresh = true;
@@ -1152,7 +1087,7 @@ impl Monitor {
 
                     let remaining = ui.available_width().max(80.0);
                     ui.allocate_ui_with_layout(
-                        Vec2::new(remaining, 28.0),
+                        Vec2::new(remaining, 40.0),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             egui::ScrollArea::horizontal()
@@ -1175,11 +1110,7 @@ impl Monitor {
                                             for student in &students_snapshot {
                                                 let selected = self.selected_nrp.as_deref()
                                                     == Some(student.nrp.as_str());
-                                                let resp = ui
-                                                    .selectable_label(
-                                                        selected,
-                                                        student.nama.as_str(),
-                                                    )
+                                                let resp = theme::pill_button(ui, &student.nama, selected)
                                                     .on_hover_text(format!("NRP {}", student.nrp));
                                                 if resp.clicked() && !selected {
                                                     newly_selected_nrp = Some(student.nrp.clone());
@@ -1288,9 +1219,11 @@ impl Monitor {
                                 let umur = self
                                     .muncul
                                     .map(|s| (ui.input(|i| i.time) - s) as f32)
-                                    .filter(|u| *u < 1.2);
+                                    .filter(|u| *u < LAMA_POP);
                                 if umur.is_some() {
-                                    ui.ctx().request_repaint();
+                                    ui.ctx().request_repaint_after(
+                                        std::time::Duration::from_millis(16),
+                                    );
                                 }
 
                                 if let Some(err) = &self.overview_error {
@@ -1472,7 +1405,7 @@ impl Monitor {
                                                 {
                                                     apply_filter_now = true;
                                                 }
-                                                if ui.button("Filter").clicked() {
+                                                if theme::secondary_button(ui, "Filter").clicked() {
                                                     apply_filter_now = true;
                                                 }
                                             });
@@ -1623,6 +1556,7 @@ impl Monitor {
                 self.target = self.lebar_buka;
             }
         }
+        self.render_notification(ui.ctx());
         keluar
     }
 }
@@ -1967,6 +1901,45 @@ mod tests {
                 .map(|message| message.isi.as_str())
                 .collect::<Vec<_>>(),
             vec!["pesan baru", "pesan lama", "pesan terbaru"]
+        );
+        assert!(sampah.is_empty());
+    }
+
+    #[test]
+    fn rejected_send_removes_only_the_unconfirmed_local_copy() {
+        let mut messages = vec![Pengumuman {
+            isi: "pengumuman".to_string(),
+            row: Some(2),
+        }];
+        let index = tambah_pesan_lokal(&mut messages, "pengumuman".to_string());
+
+        assert_eq!(index, 1);
+        assert_eq!(
+            hapus_pesan_tidak_tersimpan(&mut messages, "pengumuman"),
+            Some(1)
+        );
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].row, Some(2));
+    }
+
+    #[test]
+    fn sheet_delete_waits_until_undo_window_expires() {
+        let mut sampah = vec![(
+            0,
+            Pengumuman {
+                isi: "pesan".to_string(),
+                row: Some(2),
+            },
+        )];
+
+        assert!(ambil_hapus_kedaluwarsa(&mut sampah, 10.0, 0, 14.99).is_none());
+        assert_eq!(sampah.len(), 1);
+        assert!(ambil_hapus_kedaluwarsa(&mut sampah, 10.0, 1, 15.0).is_none());
+        assert_eq!(sampah.len(), 1);
+        assert_eq!(
+            ambil_hapus_kedaluwarsa(&mut sampah, 10.0, 0, 15.0)
+                .map(|(_, item)| item.row),
+            Some(Some(2))
         );
         assert!(sampah.is_empty());
     }
