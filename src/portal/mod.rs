@@ -19,5 +19,5 @@ pub use types::{
     EXPECTED_APP_HOST, EXPECTED_LOGIN_HOST, LOGBOOK_ACADEMIC_CONTEXT, PortalCetakSheet,
     PortalCourseOption, PortalDeleteParams, PortalError, PortalFormContext, PortalFoto,
     PortalLogbookEntry, PortalLogbookPage, PortalLogbookSubmission, PortalProgresFile,
-    PortalUploadKind, StudentIdentity, SyncStatus,
+    PortalUploadKind, StudentIdentity, SyncStatus, PortalCatatan
 };

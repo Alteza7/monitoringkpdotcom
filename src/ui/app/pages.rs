@@ -381,6 +381,9 @@ impl App {
                 }
             }
         });
+         if let Some(form_ctx) = &self.pens_form_ctx {
+            render_catatan(ui, &form_ctx.catatan);
+        }
         match action {
             Some(PortalTableAction::OpenFoto { url, title }) => {
                 self.start_portal_foto_fetch(url, title)
@@ -400,6 +403,7 @@ impl App {
             }) => self.pens_delete_confirm = Some((portal_id, delete_params, title)),
             None => {}
         }
+        
     }
 
     /// Data MIS PENS diutamakan, kecuali periode (JSON lokal lebih dulu).
@@ -456,6 +460,27 @@ impl App {
                     );
                 }
             });
+        });
+    }
+}
+
+fn render_catatan(ui: &mut egui::Ui, daftar: &[portal::PortalCatatan]) {
+    for catatan in daftar {
+        ui.add_space(12.0);
+        theme::window_card(ui, &catatan.judul, None, |ui| {
+            for baris in &catatan.baris {
+                egui::Frame::new()
+                    .stroke(Stroke::new(1.0, theme::border()))
+                    .inner_margin(Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.label(
+                            RichText::new(baris.join("  •  "))
+                                .size(12.5)
+                                .color(theme::text()),
+                        );
+                    });
+            }
         });
     }
 }

@@ -1,6 +1,6 @@
 use crate::portal::types::{
     EXPECTED_APP_HOST, LOGBOOK_PORTAL_SEMESTER, LOGBOOK_PORTAL_YEAR, LogbookTerm,
-    PortalCourseOption, PortalDeleteParams, PortalError, PortalFormContext, PortalLogbookEntry,
+    PortalCourseOption, PortalDeleteParams, PortalError, PortalFormContext, PortalLogbookEntry,PortalCatatan
 };
 use reqwest::Url;
 use scraper::{Html, Selector};
@@ -45,7 +45,39 @@ pub(crate) fn parse_form_context(doc: &Html) -> PortalFormContext {
             }
         }
     }
+    ctx.catatan = parse_catatan(doc);
     ctx
+}
+
+fn parse_catatan(doc: &Html) -> Vec<PortalCatatan> {
+    let (Ok(table_sel), Ok(tr_sel), Ok(cell_sel)) = (
+        Selector::parse("table"),
+        Selector::parse("tr"),
+        Selector::parse("th, td"),
+    ) else {
+        return Vec::new();
+    };
+
+    doc.select(&table_sel)
+        // lewati tabel pembungkus layout
+        .filter(|table| table.select(&table_sel).all(|t| t.id() == table.id()))
+        .filter_map(|table| {
+            let mut rows = table.select(&tr_sel).map(|tr| {
+                tr.select(&cell_sel)
+                    .map(|c| normalize_whitespace(&c.text().collect::<String>()))
+                    .filter(|t| !t.is_empty())
+                    .collect::<Vec<_>>()
+            });
+            let judul = rows.next()?.join(" ");
+            if !judul.to_lowercase().starts_with("catatan") {
+                return None;
+            }
+            Some(PortalCatatan {
+                judul,
+                baris: rows.filter(|r| !r.is_empty()).collect(),
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn extract_js_alerts(html: &str) -> Vec<String> {
@@ -659,6 +691,7 @@ mod tests {
             kp_daftar: "998877".to_string(),
             mahasiswa: "112233".to_string(),
             courses: vec![],
+            catatan: vec![],
         };
         let sub = PortalLogbookSubmission {
             minggu: 3,
