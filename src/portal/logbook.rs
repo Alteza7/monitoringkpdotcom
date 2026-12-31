@@ -268,6 +268,7 @@ pub async fn submit_logbook_entry(
                 parsed_ctx.mahasiswa
             },
             courses: form_ctx.courses.clone(),
+            catatan: parsed_ctx.catatan,
         }
     } else {
         parsed_ctx
