@@ -119,6 +119,7 @@ pub struct PortalFormContext {
     pub kp_daftar: String,
     pub mahasiswa: String,
     pub courses: Vec<PortalCourseOption>,
+    pub catatan: Vec<PortalCatatan>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -143,6 +144,12 @@ pub struct PortalLogbookSubmission {
 pub enum PortalUploadKind {
     ProgresPdf,
     FotoJpg,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PortalCatatan {
+    pub judul: String,
+    pub baris: Vec<Vec<String>>,
 }
 
 impl PortalUploadKind {
