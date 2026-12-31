@@ -2,3 +2,4 @@
 .env
 *.env
 /data/*.sqlite3
+/data/portal_files/

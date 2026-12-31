@@ -16,12 +16,12 @@ mod widgets;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    dotenvy::dotenv().ok(); // periode logbook PENS_LOGBOOK_* dibaca dari .env
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Monitoring KP")
             .with_inner_size([1220.0, 760.0])
-            .with_min_inner_size([920.0, 620.0])
-            .with_maximized(true),
+            .with_min_inner_size([920.0, 620.0]),
         ..Default::default()
     };
 

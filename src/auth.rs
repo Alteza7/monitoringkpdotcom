@@ -1,4 +1,3 @@
-use crate::models::{Role, Session};
 use crate::theme;
 use crate::widgets::pop;
 use eframe::egui::{self, Align2, FontId, RichText, Sense, Vec2};
@@ -21,72 +20,6 @@ pub struct LoginCredentials {
 pub enum LoginAction {
     Submit(LoginCredentials),
     OpenMonitoring,
-}
-
-/// Local authentication is kept for privileged roles while their CAS flow is deferred.
-pub fn authenticate_local_privileged(
-    username: &str,
-    password: &str,
-) -> Result<Option<Session>, String> {
-    dotenvy::dotenv().ok();
-
-    let username = username.trim().to_ascii_lowercase();
-    let password = password.trim();
-    if username.is_empty() || password.is_empty() {
-        return Err("Isi username dan password dulu ya.".to_string());
-    }
-
-    let accounts = [
-        ("APP_ADMIN_USERNAME", "APP_ADMIN_PASSWORD", "admin"),
-        (
-            "APP_PEMBIMBING_USERNAME",
-            "APP_PEMBIMBING_PASSWORD",
-            "pembimbing",
-        ),
-    ];
-
-    let mut matched_username = None;
-    for (username_key, password_key, canonical_username) in accounts {
-        let configured_username = std::env::var(username_key)
-            .unwrap_or_else(|_| canonical_username.to_string())
-            .trim()
-            .to_ascii_lowercase();
-        let configured_password =
-            std::env::var(password_key).unwrap_or_else(|_| canonical_username.to_string());
-
-        if username == configured_username && password == configured_password.trim() {
-            matched_username = Some(canonical_username);
-            break;
-        }
-    }
-
-    let Some(matched_username) = matched_username else {
-        return Ok(None);
-    };
-
-    let db = crate::database::LogbookDatabase::open(crate::database::DEFAULT_DB_PATH)
-        .map_err(|error| format!("Database gagal dibuka: {error}"))?;
-    let (display_name, role_name) = db
-        .get_local_user(matched_username)
-        .map_err(|error| format!("Role akun gagal dibaca: {error}"))?
-        .ok_or_else(|| "Akun tidak aktif atau role belum tersedia.".to_string())?;
-
-    let role = match role_name.as_str() {
-        "Admin" => Role::Admin,
-        "Mahasiswa" => Role::Mahasiswa,
-        "Pembimbing" => Role::Pembimbing,
-        _ => return Err("Role akun tidak dikenali.".to_string()),
-    };
-
-    let mut session = Session::guest();
-    session.username = matched_username.to_string();
-    session.display_name = display_name;
-    session.role = role;
-    session.active = true;
-    if matches!(role, Role::Mahasiswa) {
-        return Ok(None);
-    }
-    Ok(Some(session))
 }
 
 pub fn login_screen(
@@ -126,7 +59,7 @@ pub fn login_screen(
             pop(ui, 1, umur, |ui| {
                 ui.label(RichText::new("Halo! Masuk dulu yuk").size(22.0).strong());
                 ui.label(
-                    RichText::new("Masuk dengan akun CAS PENS")
+                    RichText::new("Akun online.mis.pens.ac.id")
                         .size(12.0)
                         .color(theme::muted()),
                 );
@@ -135,7 +68,7 @@ pub fn login_screen(
             pop(ui, 2, umur, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut form.username)
-                        .hint_text("Username / email PENS")
+                        .hint_text("Email / NetID")
                         .desired_width(f32::INFINITY)
                         .margin(egui::Margin::symmetric(10, 8)),
                 );
@@ -151,17 +84,16 @@ pub fn login_screen(
             });
             let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
             pop(ui, 4, umur, |ui| {
-                if ui
-                    .add_enabled(
-                        !busy,
-                        egui::Button::new(if busy {
-                            "Menghubungkan…"
-                        } else {
-                            "   Masuk   "
-                        }),
-                    )
-                    .clicked()
-                    || (enter && !busy)
+                let label = if busy {
+                    "Menghubungkan…"
+                } else {
+                    "   Masuk   "
+                };
+                let klik = ui
+                    .add_enabled_ui(!busy, |ui| theme::primary_button(ui, label))
+                    .inner
+                    .clicked();
+                if klik || (enter && !busy)
                 {
                     result = Some(LoginAction::Submit(LoginCredentials {
                         username: form.username.trim().to_string(),
