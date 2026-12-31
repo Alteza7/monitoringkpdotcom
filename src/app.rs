@@ -395,10 +395,7 @@ impl App {
                         continue;
                     }
                     if self.session.role == crate::models::Role::Mahasiswa
-                        && !matches!(
-                            section,
-                            NavSection::Beranda | NavSection::Logbook | NavSection::Monitoring
-                        )
+                        && !matches!(section, NavSection::Beranda | NavSection::Logbook)
                     {
                         continue;
                     }
@@ -858,7 +855,9 @@ impl eframe::App for App {
             return;
         }
 
-        if self.active_section == NavSection::Monitoring {
+        if self.active_section == NavSection::Monitoring
+            && self.session.role != crate::models::Role::Mahasiswa
+        {
             if self.monitor.show(ui, "Kembali") {
                 self.active_section = NavSection::Beranda;
             }
