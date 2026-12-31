@@ -13,13 +13,17 @@ use std::sync::mpsc::Receiver;
 
 #[derive(serde::Deserialize)]
 struct ProfilFile {
-    identitas: monitoringkpdotcom::core::models::IdentitasKp,
+    mahasiswa: Vec<monitoringkpdotcom::core::models::IdentitasKp>,
 }
 
 pub(super) fn muat_profil_lokal(nrp: &str) -> Option<monitoringkpdotcom::core::models::IdentitasKp> {
-    let raw = std::fs::read_to_string("data/mock_db_2.json").ok()?;
-    let file: ProfilFile = serde_json::from_str(&raw).ok()?;
-    (file.identitas.nrp == nrp).then_some(file.identitas)
+    let raw = std::fs::read_to_string("data/profil.json")
+        .map_err(|e| eprintln!("Gagal baca data/profil.json: {e}"))
+        .ok()?;
+    let file: ProfilFile = serde_json::from_str(&raw)
+        .map_err(|e| eprintln!("data/profil.json tidak valid: {e}"))
+        .ok()?;
+    file.mahasiswa.into_iter().find(|p| p.nrp == nrp)
 }
 
 pub(super) fn tanggal_indo(iso: &str) -> String {
