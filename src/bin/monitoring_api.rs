@@ -30,6 +30,9 @@ const DEFAULT_SYNC_INTERVAL_SECS: u64 = 900;
 const DEFAULT_LOGBOOK_YEAR: &str = "2026";
 const DEFAULT_LOGBOOK_SEMESTER: &str = "2";
 const DEFAULT_LOGBOOK_MAX_WEEK: u32 = 24;
+const WEEK_BATCH_SIZE: usize = 4;
+const EARLY_STOP_EMPTY_WEEKS: u32 = 2;
+const FULL_SYNC_EVERY_SECS: i64 = 6 * 3600;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 64 * 1024;
 
@@ -113,6 +116,24 @@ impl HttpResponse {
         }
     }
 
+    fn json_stable_etag<T: serde::Serialize>(
+        status: u16,
+        reason: &'static str,
+        payload: &T,
+    ) -> Self {
+        let mut resp = Self::json(status, reason, payload);
+        // Kecualikan `meta.generated_at` agar ETag tetap stabil lintas detik bila data tidak berubah.
+        if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&resp.body) {
+            if let Some(meta) = value.get_mut("meta").and_then(|m| m.as_object_mut()) {
+                meta.remove("generated_at");
+            }
+            if let Ok(canonical) = serde_json::to_vec(&value) {
+                resp.etag = Some(compute_etag(&canonical));
+            }
+        }
+        resp
+    }
+
     fn json_error(status: u16, reason: &'static str, code: &str, message: &str, retryable: bool) -> Self {
         Self::json(
             status,
@@ -172,6 +193,7 @@ impl CentralDb {
                  tahun_akademik TEXT,
                  semester TEXT,
                  last_synced_at TEXT,
+                 last_full_sync_at TEXT,
                  sync_state TEXT NOT NULL DEFAULT 'pending',
                  sync_error TEXT,
                  updated_at TEXT NOT NULL
@@ -220,7 +242,25 @@ impl CentralDb {
                  warnings_json TEXT NOT NULL DEFAULT '[]'
              );",
         )?;
+        db.ensure_student_column("last_full_sync_at", "TEXT")?;
         Ok(db)
+    }
+
+    fn ensure_student_column(&self, column: &str, sql_type: &str) -> Result<()> {
+        let conn = self.connection()?;
+        let mut stmt = conn.prepare("PRAGMA table_info(monitoring_students)")?;
+        let exists = stmt
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .iter()
+            .any(|name| name == column);
+        if !exists {
+            conn.execute(
+                &format!("ALTER TABLE monitoring_students ADD COLUMN {column} {sql_type}"),
+                [],
+            )?;
+        }
+        Ok(())
     }
 
     fn connection(&self) -> Result<Connection> {
@@ -270,6 +310,176 @@ impl CentralDb {
         Ok(())
     }
 
+    fn student_sync_cursor(
+        &self,
+        nrp: &str,
+        tahun_akademik: &str,
+        semester: &str,
+    ) -> Result<(u32, Option<String>)> {
+        let conn = self.connection()?;
+        let max_week: u32 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(minggu), 0) FROM monitoring_logbooks
+                 WHERE nrp = ?1 AND tahun_akademik = ?2 AND semester = ?3",
+                params![nrp, tahun_akademik, semester],
+                |r| r.get::<_, i64>(0),
+            )?
+            .max(0) as u32;
+        let last_full_sync_at: Option<String> = conn
+            .query_row(
+                "SELECT last_full_sync_at FROM monitoring_students WHERE nrp = ?1",
+                params![nrp],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        Ok((max_week, last_full_sync_at))
+    }
+
+    fn ensure_student_header(
+        &self,
+        nrp: &str,
+        nama: &str,
+        tahun_akademik: &str,
+        semester: &str,
+    ) -> Result<()> {
+        let conn = self.connection()?;
+        let now = now_rfc3339();
+        conn.execute(
+            "INSERT INTO monitoring_students(nrp, nama, tahun_akademik, semester, last_synced_at, sync_state, sync_error, updated_at)
+             VALUES (?1, ?2, ?3, ?4, NULL, 'pending', NULL, ?5)
+             ON CONFLICT(nrp) DO UPDATE SET
+                 nama = excluded.nama,
+                 tahun_akademik = excluded.tahun_akademik,
+                 semester = excluded.semester,
+                 updated_at = excluded.updated_at",
+            params![nrp, nama, tahun_akademik, semester, now],
+        )?;
+        Ok(())
+    }
+
+    fn upsert_student_week(
+        &self,
+        nrp: &str,
+        tahun_akademik: &str,
+        semester: &str,
+        week: u32,
+        entries: &[PreparedLogbookRow],
+    ) -> Result<()> {
+        let mut conn = self.connection()?;
+        let tx = conn.transaction()?;
+        let now = now_rfc3339();
+
+        let keep_keys: HashSet<&str> = entries.iter().map(|e| e.dedup_key.as_str()).collect();
+        let existing_keys: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT id, dedup_key FROM monitoring_logbooks
+                 WHERE nrp = ?1 AND tahun_akademik = ?2 AND semester = ?3 AND minggu = ?4",
+            )?;
+            let rows = stmt.query_map(params![nrp, tahun_akademik, semester, week], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        for (row_id, key) in existing_keys {
+            if !keep_keys.contains(key.as_str()) {
+                tx.execute(
+                    "DELETE FROM monitoring_logbooks WHERE id = ?1",
+                    params![row_id],
+                )?;
+            }
+        }
+
+        for entry in entries {
+            tx.execute(
+                "INSERT INTO monitoring_logbooks(
+                     nrp, portal_id, dedup_key, minggu, tanggal, jam_mulai, jam_selesai,
+                     kegiatan, mata_kuliah, sesuai_kuliah, has_file_progres, has_file_foto,
+                     tahun_akademik, semester, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                 ON CONFLICT(nrp, dedup_key) DO UPDATE SET
+                     portal_id = excluded.portal_id,
+                     minggu = excluded.minggu,
+                     tanggal = excluded.tanggal,
+                     jam_mulai = excluded.jam_mulai,
+                     jam_selesai = excluded.jam_selesai,
+                     kegiatan = excluded.kegiatan,
+                     mata_kuliah = excluded.mata_kuliah,
+                     sesuai_kuliah = excluded.sesuai_kuliah,
+                     has_file_progres = excluded.has_file_progres,
+                     has_file_foto = excluded.has_file_foto,
+                     tahun_akademik = excluded.tahun_akademik,
+                     semester = excluded.semester,
+                     updated_at = excluded.updated_at",
+                params![
+                    nrp,
+                    entry.portal_id,
+                    entry.dedup_key,
+                    entry.minggu,
+                    entry.tanggal,
+                    entry.jam_mulai,
+                    entry.jam_selesai,
+                    entry.kegiatan,
+                    entry.mata_kuliah,
+                    entry.sesuai_kuliah as i64,
+                    entry.has_file_progres as i64,
+                    entry.has_file_foto as i64,
+                    entry.tahun_akademik,
+                    entry.semester,
+                    now,
+                ],
+            )?;
+        }
+
+        tx.execute(
+            "UPDATE monitoring_students SET last_synced_at = ?1, updated_at = ?1 WHERE nrp = ?2",
+            params![now, nrp],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn finalize_student_sync(
+        &self,
+        nrp: &str,
+        nama: &str,
+        tahun_akademik: &str,
+        semester: &str,
+        sync_state: &str,
+        sync_error: Option<&str>,
+        mark_full_sync: bool,
+    ) -> Result<()> {
+        let conn = self.connection()?;
+        let now = now_rfc3339();
+        let full_ts = mark_full_sync.then_some(now.as_str());
+        conn.execute(
+            "INSERT INTO monitoring_students(nrp, nama, tahun_akademik, semester, last_synced_at, last_full_sync_at, sync_state, sync_error, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?5)
+             ON CONFLICT(nrp) DO UPDATE SET
+                 nama = excluded.nama,
+                 tahun_akademik = excluded.tahun_akademik,
+                 semester = excluded.semester,
+                 last_synced_at = excluded.last_synced_at,
+                 last_full_sync_at = COALESCE(excluded.last_full_sync_at, monitoring_students.last_full_sync_at),
+                 sync_state = excluded.sync_state,
+                 sync_error = excluded.sync_error,
+                 updated_at = excluded.updated_at",
+            params![
+                nrp,
+                nama,
+                tahun_akademik,
+                semester,
+                now,
+                full_ts,
+                sync_state,
+                sync_error
+            ],
+        )?;
+        Ok(())
+    }
+
+    #[cfg(test)]
     fn upsert_student_sync_success(
         &self,
         nrp: &str,
@@ -839,11 +1049,26 @@ fn parse_env_file_arg(args: &[String]) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+fn auto_detect_env_file() -> Option<PathBuf> {
+    ["mis.backend.env", "backend.env", ".env"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+}
+
 fn load_config() -> ServerConfig {
     let args: Vec<String> = env::args().collect();
     if let Some(env_path) = parse_env_file_arg(&args) {
         if let Err(err) = dotenvy::from_path(&env_path) {
             eprintln!("[WARN] Gagal memuat file env {}: {}", env_path.display(), err);
+        } else {
+            println!("[ENV] Memuat konfigurasi dari {}", env_path.display());
+        }
+    } else if let Some(env_path) = auto_detect_env_file() {
+        if let Err(err) = dotenvy::from_path(&env_path) {
+            eprintln!("[WARN] Gagal memuat file env {}: {}", env_path.display(), err);
+        } else {
+            println!("[ENV] Memuat konfigurasi dari {}", env_path.display());
         }
     } else {
         dotenvy::dotenv().ok();
@@ -899,7 +1124,291 @@ fn load_config() -> ServerConfig {
     }
 }
 
-fn run_sync_once(state: &AppState) -> bool {
+struct AccountSyncOutcome {
+    any_success: bool,
+    partial: bool,
+    warnings: Vec<String>,
+}
+
+fn should_full_sync(
+    cached_max_week: u32,
+    last_full_sync_at: Option<&str>,
+    now_epoch: i64,
+    force_full: bool,
+) -> bool {
+    if force_full || cached_max_week == 0 {
+        return true;
+    }
+    let Some(raw) = last_full_sync_at.map(str::trim).filter(|v| !v.is_empty()) else {
+        return true;
+    };
+    let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(raw) else {
+        return true;
+    };
+    now_epoch.saturating_sub(parsed.timestamp()) >= FULL_SYNC_EVERY_SECS
+}
+
+fn compute_sync_start_week(cached_max_week: u32, full_sync: bool) -> u32 {
+    if full_sync || cached_max_week == 0 {
+        1
+    } else {
+        cached_max_week.saturating_sub(1).max(1)
+    }
+}
+
+fn should_early_stop(
+    week: u32,
+    highest_known_week: u32,
+    consecutive_empty: u32,
+    threshold: u32,
+) -> bool {
+    consecutive_empty >= threshold && week >= highest_known_week.saturating_add(threshold)
+}
+
+fn sync_single_account(state: &AppState, account: &SyncAccount, force_full: bool) -> AccountSyncOutcome {
+    let config = &state.config;
+    println!("[SYNC] Memproses PENS_ACCOUNT_{}...", account.index);
+
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            let msg = format!(
+                "Gagal membuat runtime sync PENS_ACCOUNT_{}: {err}",
+                account.index
+            );
+            eprintln!("[SYNC] {msg}");
+            return AccountSyncOutcome {
+                any_success: false,
+                partial: true,
+                warnings: vec![msg],
+            };
+        }
+    };
+
+    let (client, identity, nrp, nama) = match runtime.block_on(async {
+        let client = portal::authenticate_pens(&account.email, &account.password).await?;
+        let identity = portal::fetch_student_identity(&client).await?;
+        let nrp = identity
+            .nrp
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| PortalError::HtmlChanged("NRP mahasiswa tidak ditemukan".to_string()))?
+            .to_string();
+        let nama = identity
+            .nama
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .unwrap_or(&nrp)
+            .to_string();
+        Ok::<_, PortalError>((client, identity, nrp, nama))
+    }) {
+        Ok(val) => val,
+        Err(err) => {
+            let msg = format!("Sync PENS_ACCOUNT_{} gagal: {err}", account.index);
+            eprintln!("[SYNC] {msg}");
+            return AccountSyncOutcome {
+                any_success: false,
+                partial: true,
+                warnings: vec![msg],
+            };
+        }
+    };
+
+    if let Err(err) = state.db.ensure_student_header(
+        &nrp,
+        &nama,
+        &config.logbook_year,
+        &config.logbook_semester,
+    ) {
+        let msg = format!("Gagal menyimpan header NRP {nrp}: {err}");
+        eprintln!("[SYNC] {msg}");
+        return AccountSyncOutcome {
+            any_success: false,
+            partial: true,
+            warnings: vec![msg],
+        };
+    }
+
+    let (cached_max_week, last_full_sync_at) = state
+        .db
+        .student_sync_cursor(&nrp, &config.logbook_year, &config.logbook_semester)
+        .unwrap_or((0, None));
+    let full_sync = should_full_sync(
+        cached_max_week,
+        last_full_sync_at.as_deref(),
+        Utc::now().timestamp(),
+        force_full,
+    );
+    let start_week = compute_sync_start_week(cached_max_week, full_sync);
+    let mode_label = if full_sync { "full" } else { "inkremental" };
+    println!(
+        "[SYNC] NRP {nrp} ({mode_label}): mulai minggu {start_week}..={} (cache maks minggu {cached_max_week})",
+        config.max_week
+    );
+
+    let mut account_warnings: Vec<String> = Vec::new();
+    let mut table_seen = false;
+    let mut total_entries_fetched = 0usize;
+    let mut weeks_checked = 0usize;
+    let mut highest_known_week = cached_max_week;
+    let mut consecutive_empty = 0u32;
+    let mut session_expired = false;
+    let mut early_stopped = false;
+    let mut current_week = start_week;
+
+    while current_week <= config.max_week && !session_expired && !early_stopped {
+        let batch_end = current_week
+            .saturating_add(WEEK_BATCH_SIZE as u32 - 1)
+            .min(config.max_week);
+        let batch_weeks: Vec<u32> = (current_week..=batch_end).collect();
+        let year = config.logbook_year.clone();
+        let semester = config.logbook_semester.clone();
+
+        let batch_results = runtime.block_on(async {
+            let mut handles = Vec::with_capacity(batch_weeks.len());
+            for week in batch_weeks {
+                let c = client.clone();
+                let id = identity.clone();
+                let y = year.clone();
+                let s = semester.clone();
+                handles.push(tokio::spawn(async move {
+                    let res = portal::fetch_logbook_entries_for_term(&c, &id, week, &y, &s).await;
+                    (week, res)
+                }));
+            }
+            let mut out = Vec::with_capacity(handles.len());
+            for handle in handles {
+                if let Ok(item) = handle.await {
+                    out.push(item);
+                }
+            }
+            out
+        });
+
+        let mut ordered = batch_results;
+        ordered.sort_by_key(|(w, _)| *w);
+
+        for (week, result) in ordered {
+            weeks_checked += 1;
+            match result {
+                Ok(entries) => {
+                    table_seen = true;
+                    let (deduped, _, _) = portal::deduplicate_portal_entries(entries);
+                    let week_rows: Vec<PreparedLogbookRow> = deduped
+                        .into_iter()
+                        .filter_map(|e| {
+                            prepare_portal_row(
+                                e,
+                                week,
+                                &config.logbook_year,
+                                &config.logbook_semester,
+                            )
+                        })
+                        .collect();
+                    let count = week_rows.len();
+                    if let Err(err) = state.db.upsert_student_week(
+                        &nrp,
+                        &config.logbook_year,
+                        &config.logbook_semester,
+                        week,
+                        &week_rows,
+                    ) {
+                        account_warnings.push(format!(
+                            "Gagal menyimpan minggu {week} untuk NRP {nrp}: {err}"
+                        ));
+                    } else if count > 0 {
+                        total_entries_fetched += count;
+                        highest_known_week = highest_known_week.max(week);
+                        consecutive_empty = 0;
+                        println!("[SYNC] NRP {nrp} | minggu {week} OK ({count} entri)");
+                    } else {
+                        consecutive_empty += 1;
+                        println!("[SYNC] NRP {nrp} | minggu {week} kosong");
+                    }
+                }
+                Err(PortalError::LogbookTableNotFound) => {
+                    consecutive_empty += 1;
+                    println!("[SYNC] NRP {nrp} | minggu {week} kosong");
+                }
+                Err(PortalError::SessionExpired | PortalError::LoginRedirect) => {
+                    account_warnings.push(format!(
+                        "Sesi PENS_ACCOUNT_{} kedaluwarsa pada minggu {week}.",
+                        account.index
+                    ));
+                    session_expired = true;
+                    break;
+                }
+                Err(err) => {
+                    // Jangan hitung error transien sebagai minggu kosong agar tidak early-stop salah.
+                    account_warnings.push(format!(
+                        "Gagal mengambil minggu {week} untuk PENS_ACCOUNT_{}: {err}",
+                        account.index
+                    ));
+                    println!("[SYNC] NRP {nrp} | minggu {week} gagal: {err}");
+                }
+            }
+
+            if should_early_stop(week, highest_known_week, consecutive_empty, EARLY_STOP_EMPTY_WEEKS)
+            {
+                println!(
+                    "[SYNC] Early-stop NRP {nrp} di minggu {week} ({consecutive_empty} minggu kosong berturut-turut)"
+                );
+                early_stopped = true;
+                break;
+            }
+        }
+
+        current_week = batch_end.saturating_add(1);
+    }
+
+    if !table_seen && cached_max_week == 0 && account_warnings.is_empty() {
+        account_warnings.push(format!(
+            "Tidak ada tabel logbook ditemukan untuk PENS_ACCOUNT_{} (minggu {start_week}–{}).",
+            account.index, config.max_week
+        ));
+    }
+
+    let partial = !account_warnings.is_empty();
+    let sync_state = if partial { "partial" } else { "synced" };
+    let sync_error = partial.then(|| account_warnings.join(" "));
+    let mark_full_sync = full_sync && !partial;
+
+    if let Err(err) = state.db.finalize_student_sync(
+        &nrp,
+        &nama,
+        &config.logbook_year,
+        &config.logbook_semester,
+        sync_state,
+        sync_error.as_deref(),
+        mark_full_sync,
+    ) {
+        let msg = format!("Gagal finalisasi sync PENS_ACCOUNT_{}: {err}", account.index);
+        eprintln!("[SYNC] {msg}");
+        account_warnings.push(msg);
+        return AccountSyncOutcome {
+            any_success: false,
+            partial: true,
+            warnings: account_warnings,
+        };
+    }
+
+    println!(
+        "[SYNC] OK PENS_ACCOUNT_{} -> NRP {nrp} ({mode_label}, {weeks_checked} minggu dicek, {total_entries_fetched} entri)"
+        , account.index
+    );
+    AccountSyncOutcome {
+        any_success: true,
+        partial,
+        warnings: account_warnings,
+    }
+}
+
+fn run_sync_once(state: &AppState, force_full: bool) -> bool {
     if state
         .syncing
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -936,160 +1445,33 @@ fn run_sync_once(state: &AppState) -> bool {
         return true;
     }
 
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(rt) => rt,
-        Err(err) => {
-            warnings.push(format!("Gagal membuat runtime sinkronisasi: {err}"));
-            let _ = state.db.update_meta(
-                None,
-                &config.logbook_year,
-                &config.logbook_semester,
-                true,
-                &warnings,
-            );
-            return true;
+    // Sinkronkan setiap akun secara paralel dengan sesi/cookie jar terisolasi.
+    let outcomes: Vec<AccountSyncOutcome> = thread::scope(|scope| {
+        let handles: Vec<_> = config
+            .accounts
+            .iter()
+            .map(|account| scope.spawn(move || sync_single_account(state, account, force_full)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join().unwrap_or_else(|_| AccountSyncOutcome {
+                    any_success: false,
+                    partial: true,
+                    warnings: vec!["Thread sinkronisasi berhenti karena error internal.".to_string()],
+                })
+            })
+            .collect()
+    });
+
+    for outcome in outcomes {
+        if outcome.any_success {
+            any_success = true;
         }
-    };
-
-    for account in &config.accounts {
-        println!("[SYNC] Memproses PENS_ACCOUNT_{}...", account.index);
-        let result = runtime.block_on(async {
-            let client = portal::authenticate_pens(&account.email, &account.password).await?;
-            let identity = portal::fetch_student_identity(&client).await?;
-            let nrp = identity
-                .nrp
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| {
-                    PortalError::HtmlChanged("NRP mahasiswa tidak ditemukan".to_string())
-                })?
-                .to_string();
-            let nama = identity
-                .nama
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .unwrap_or(&nrp)
-                .to_string();
-
-            let mut all_rows: Vec<PreparedLogbookRow> = Vec::new();
-            let mut successful_weeks: Vec<u32> = Vec::new();
-            let mut account_warnings: Vec<String> = Vec::new();
-            let mut table_seen = false;
-
-            for week in 1..=config.max_week {
-                match portal::fetch_logbook_entries_for_term(
-                    &client,
-                    &identity,
-                    week,
-                    &config.logbook_year,
-                    &config.logbook_semester,
-                )
-                .await
-                {
-                    Ok(entries) => {
-                        table_seen = true;
-                        let (deduped, _, _) = portal::deduplicate_portal_entries(entries);
-                        successful_weeks.push(week);
-                        for entry in deduped {
-                            if let Some(row) = prepare_portal_row(
-                                entry,
-                                week,
-                                &config.logbook_year,
-                                &config.logbook_semester,
-                            ) {
-                                all_rows.push(row);
-                            }
-                        }
-                    }
-                    Err(PortalError::LogbookTableNotFound) => {
-                        // Jangan hapus cache minggu jika struktur halaman kosong/tak dikenali
-                    }
-                    Err(PortalError::SessionExpired | PortalError::LoginRedirect) => {
-                        account_warnings.push(format!(
-                            "Sesi PENS_ACCOUNT_{} kedaluwarsa pada minggu {week}.",
-                            account.index
-                        ));
-                        break;
-                    }
-                    Err(err) => {
-                        account_warnings.push(format!(
-                            "Gagal mengambil minggu {week} untuk PENS_ACCOUNT_{}: {err}",
-                            account.index
-                        ));
-                    }
-                }
-            }
-
-            if !table_seen && account_warnings.is_empty() {
-                account_warnings.push(format!(
-                    "Tidak ada tabel logbook ditemukan untuk PENS_ACCOUNT_{} (minggu 1–{}).",
-                    account.index, config.max_week
-                ));
-            }
-
-            Ok::<_, PortalError>((nrp, nama, all_rows, successful_weeks, account_warnings))
-        });
-
-        match result {
-            Ok((nrp, nama, rows, successful_weeks, account_warnings)) => {
-                let row_count = rows.len();
-                let sync_state = if account_warnings.is_empty() {
-                    "synced"
-                } else {
-                    "partial"
-                };
-                if !account_warnings.is_empty() {
-                    partial = true;
-                    warnings.extend(account_warnings.iter().cloned());
-                }
-                let sync_error = if account_warnings.is_empty() {
-                    None
-                } else {
-                    Some(account_warnings.join(" "))
-                };
-                match state.db.upsert_student_sync_success(
-                    &nrp,
-                    &nama,
-                    &config.logbook_year,
-                    &config.logbook_semester,
-                    sync_state,
-                    sync_error.as_deref(),
-                    &successful_weeks,
-                    &rows,
-                ) {
-                    Ok(()) => {
-                        any_success = true;
-                        println!(
-                            "[SYNC] OK PENS_ACCOUNT_{} -> NRP {} ({} entri, {} minggu terverifikasi)",
-                            account.index,
-                            nrp,
-                            row_count,
-                            successful_weeks.len()
-                        );
-                    }
-                    Err(err) => {
-                        partial = true;
-                        let msg = format!(
-                            "Gagal menyimpan hasil sync PENS_ACCOUNT_{}: {err}",
-                            account.index
-                        );
-                        eprintln!("[SYNC] {msg}");
-                        warnings.push(msg);
-                    }
-                }
-            }
-            Err(err) => {
-                partial = true;
-                let msg = format!("Sync PENS_ACCOUNT_{} gagal: {err}", account.index);
-                eprintln!("[SYNC] {msg}");
-                warnings.push(msg);
-            }
+        if outcome.partial {
+            partial = true;
         }
+        warnings.extend(outcome.warnings);
     }
 
     let ts = any_success.then(now_rfc3339);
@@ -1243,7 +1625,7 @@ fn handle_request(state: &AppState, req: &HttpRequest) -> HttpResponse {
                 &state.config.logbook_year,
                 &state.config.logbook_semester,
             ) {
-                Ok(overview) => apply_etag(req, HttpResponse::json(200, "OK", &overview)),
+                Ok(overview) => apply_etag(req, HttpResponse::json_stable_etag(200, "OK", &overview)),
                 Err(err) => {
                     eprintln!("[API] Overview error: {err}");
                     HttpResponse::json_error(
@@ -1271,7 +1653,11 @@ fn handle_request(state: &AppState, req: &HttpRequest) -> HttpResponse {
             ) {
                 (Ok(items), Ok(meta)) => apply_etag(
                     req,
-                    HttpResponse::json(200, "OK", &MonitoringAnnouncementsResponse { items, meta }),
+                    HttpResponse::json_stable_etag(
+                        200,
+                        "OK",
+                        &MonitoringAnnouncementsResponse { items, meta },
+                    ),
                 ),
                 (Err(err), _) | (_, Err(err)) => {
                     eprintln!("[API] Announcements error: {err}");
@@ -1339,7 +1725,9 @@ fn handle_request(state: &AppState, req: &HttpRequest) -> HttpResponse {
                     &state.config.logbook_year,
                     &state.config.logbook_semester,
                 ) {
-                    Ok(Some(payload)) => apply_etag(req, HttpResponse::json(200, "OK", &payload)),
+                    Ok(Some(payload)) => {
+                        apply_etag(req, HttpResponse::json_stable_etag(200, "OK", &payload))
+                    }
                     Ok(None) => HttpResponse::json_error(
                         404,
                         "Not Found",
@@ -1385,6 +1773,10 @@ fn handle_request(state: &AppState, req: &HttpRequest) -> HttpResponse {
                     false,
                 );
             }
+            let force_full = req
+                .query
+                .get("full")
+                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
             let state_clone = state.clone();
             if state.syncing.load(Ordering::SeqCst) {
                 HttpResponse::json(
@@ -1394,12 +1786,12 @@ fn handle_request(state: &AppState, req: &HttpRequest) -> HttpResponse {
                 )
             } else {
                 thread::spawn(move || {
-                    let _ = run_sync_once(&state_clone);
+                    let _ = run_sync_once(&state_clone, force_full);
                 });
                 HttpResponse::json(
                     202,
                     "Accepted",
-                    &serde_json::json!({ "status": "started" }),
+                    &serde_json::json!({ "status": "started", "full": force_full }),
                 )
             }
         }
@@ -1536,7 +1928,7 @@ fn run() -> Result<()> {
     let sync_state = state.clone();
     thread::spawn(move || {
         loop {
-            let _ = run_sync_once(&sync_state);
+            let _ = run_sync_once(&sync_state, false);
             if sync_state.config.sync_interval_secs == 0 {
                 break;
             }
@@ -1803,5 +2195,122 @@ mod tests {
         assert!(row.has_file_progres);
         assert!(!row.has_file_foto);
         assert_eq!(row.dedup_key, "portal:12345");
+    }
+
+    #[test]
+    fn incremental_sync_cursor_and_early_stop_rules() {
+        let now = 1_800_000_000_i64;
+        assert!(should_full_sync(0, None, now, false));
+        assert!(should_full_sync(15, None, now, false));
+        assert!(should_full_sync(15, Some("bukan-tanggal"), now, false));
+        assert!(should_full_sync(
+            15,
+            Some("2026-12-30T00:00:00Z"),
+            now,
+            true
+        ));
+        let fresh = chrono::DateTime::from_timestamp(now - 60, 0)
+            .unwrap()
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string();
+        assert!(!should_full_sync(15, Some(&fresh), now, false));
+        let stale = chrono::DateTime::from_timestamp(now - FULL_SYNC_EVERY_SECS - 1, 0)
+            .unwrap()
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string();
+        assert!(should_full_sync(15, Some(&stale), now, false));
+
+        assert_eq!(compute_sync_start_week(0, true), 1);
+        assert_eq!(compute_sync_start_week(15, true), 1);
+        assert_eq!(compute_sync_start_week(15, false), 14);
+        assert_eq!(compute_sync_start_week(1, false), 1);
+
+        // Threshold 2 minggu kosong berturut-turut:
+        // Libur 1 minggu (minggu 2 kosong) belum berhenti.
+        assert!(!should_early_stop(2, 1, 1, EARLY_STOP_EMPTY_WEEKS));
+        // Brand-new (cache 0) berhenti di minggu 2 bila minggu 1 & 2 kosong.
+        assert!(should_early_stop(2, 0, 2, EARLY_STOP_EMPTY_WEEKS));
+        // Saat di minggu 15, berhenti di minggu 17 bila minggu 16 & 17 kosong.
+        assert!(!should_early_stop(16, 15, 1, EARLY_STOP_EMPTY_WEEKS));
+        assert!(should_early_stop(17, 15, 2, EARLY_STOP_EMPTY_WEEKS));
+    }
+
+    #[test]
+    fn upsert_student_week_persists_incrementally_and_updates_cursor() {
+        let (state, path) = temp_state();
+        state
+            .db
+            .ensure_student_header("3224600033", "Mahasiswa Satu", "2026", "2")
+            .unwrap();
+        assert_eq!(
+            state
+                .db
+                .student_sync_cursor("3224600033", "2026", "2")
+                .unwrap()
+                .0,
+            0
+        );
+
+        state
+            .db
+            .upsert_student_week(
+                "3224600033",
+                "2026",
+                "2",
+                1,
+                &[sample_row("w1a", 1, "2026-12-28", "Minggu 1")],
+            )
+            .unwrap();
+        state
+            .db
+            .upsert_student_week(
+                "3224600033",
+                "2026",
+                "2",
+                15,
+                &[sample_row("w15a", 15, "2027-04-05", "Minggu 15")],
+            )
+            .unwrap();
+        state
+            .db
+            .finalize_student_sync(
+                "3224600033",
+                "Mahasiswa Satu",
+                "2026",
+                "2",
+                "synced",
+                None,
+                true,
+            )
+            .unwrap();
+
+        let (max_week, full_ts) = state
+            .db
+            .student_sync_cursor("3224600033", "2026", "2")
+            .unwrap();
+        assert_eq!(max_week, 15);
+        assert!(full_ts.is_some());
+
+        // Replace week 15 saja, week 1 tetap utuh
+        state
+            .db
+            .upsert_student_week(
+                "3224600033",
+                "2026",
+                "2",
+                15,
+                &[sample_row("w15b", 15, "2027-04-05", "Minggu 15 Revisi")],
+            )
+            .unwrap();
+        let data = state
+            .db
+            .get_student_logbooks("3224600033", None, None, 1, 50, false, "2026", "2")
+            .unwrap()
+            .unwrap();
+        assert_eq!(data.pagination.total, 2);
+        assert_eq!(data.items[0].kegiatan, "Minggu 15 Revisi");
+        assert_eq!(data.items[1].kegiatan, "Minggu 1");
+
+        let _ = std::fs::remove_file(path);
     }
 }

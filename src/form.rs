@@ -25,7 +25,7 @@ impl LogbookForm {
             tanggal: Tanggal::parse(today),
             buka_kalender: false,
             mulai: (8, 0),
-            selesai: (16, 0),
+            selesai: (17, 0),
             kegiatan: String::new(),
             sesuai: None,
             matkul: String::new(),

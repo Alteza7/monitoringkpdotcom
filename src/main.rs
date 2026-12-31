@@ -1,5 +1,6 @@
 mod app;
 mod auth;
+mod backend_launcher;
 mod chat;
 mod database;
 mod form;
@@ -17,6 +18,7 @@ use eframe::egui;
 
 fn main() -> eframe::Result {
     dotenvy::dotenv().ok(); // periode logbook PENS_LOGBOOK_* dibaca dari .env
+    let _backend_guard = backend_launcher::ensure_local_backend_running();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Monitoring KP")
