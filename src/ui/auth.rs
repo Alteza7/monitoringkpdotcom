@@ -1,5 +1,5 @@
-use crate::theme;
-use crate::widgets::pop;
+use crate::ui::theme;
+use crate::ui::widgets::pop;
 use eframe::egui::{self, Align2, FontId, RichText, Sense, Vec2};
 
 #[derive(Default)]

@@ -1,10 +1,10 @@
-use crate::monitoring_api_client::{self, FetchOutcome};
-use crate::monitoring_types::{
+use crate::ui::{chat, theme};
+use crate::ui::widgets::pop;
+use monitoringkpdotcom::api::client::{self as monitoring_api_client, FetchOutcome};
+use monitoringkpdotcom::core::monitoring_types::{
     MonitoringAnnouncement, MonitoringLogbookEntry, MonitoringOverviewResponse,
     MonitoringPagination, MonitoringStudentSummary,
 };
-use crate::theme;
-use crate::widgets::pop;
 use eframe::egui::{self, Margin, RichText, Vec2};
 use std::collections::BTreeSet;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -19,7 +19,7 @@ type OverviewResult = Result<FetchOutcome<MonitoringOverviewResponse>, String>;
 type LogbooksResult = (
     u64,
     String,
-    Result<crate::monitoring_types::MonitoringStudentLogbooksResponse, String>,
+    Result<monitoringkpdotcom::core::monitoring_types::MonitoringStudentLogbooksResponse, String>,
 );
 
 pub struct Monitor {
@@ -259,7 +259,7 @@ impl Monitor {
             return;
         }
         for p in items.iter().take(maks) {
-            ui.label(crate::chat::berformat(&p.isi));
+            ui.label(chat::berformat(&p.isi));
             ui.separator();
         }
     }
@@ -371,7 +371,7 @@ impl Monitor {
                 } else {
                     for p in items.iter().rev() {
                         ui.scope(|ui| {
-                            crate::chat::gelembung_readonly(ui, &p.isi, None);
+                            chat::gelembung_readonly(ui, &p.isi, None);
                         });
                     }
                 }
@@ -829,7 +829,7 @@ impl Monitor {
                                                 ("Terakhir sinkron", synced),
                                                 ("Status", sync_label),
                                             ];
-                                            crate::app::render_bordered_kv_table(
+                                            crate::ui::app::tables::render_bordered_kv_table(
                                                 ui,
                                                 "A. BIODATA MAHASISWA",
                                                 &rows,
@@ -866,7 +866,7 @@ impl Monitor {
         if pegang_tab || (self.target <= 0.0 && self.seret.is_none()) {
             let kanan = ui.ctx().content_rect().right();
             let pantul = (-self.lebar).max(0.0) * 0.6;
-            let tab = crate::chat::tab_pengumuman(ui, kanan - lebar, pusat.center().y, pantul);
+            let tab = chat::tab_pengumuman(ui, kanan - lebar, pusat.center().y, pantul);
             self.atur_seret(ui, &tab, true);
             if tab.clicked() {
                 self.target = self.lebar_buka;

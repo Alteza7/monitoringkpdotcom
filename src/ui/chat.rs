@@ -1,4 +1,4 @@
-use crate::theme;
+use crate::ui::theme;
 use eframe::egui::{
     self, FontFamily, FontId, Key, Margin, Modifiers,
     text::{CCursor, CCursorRange, LayoutJob, TextFormat},

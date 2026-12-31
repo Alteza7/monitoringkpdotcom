@@ -1,9 +1,9 @@
-use crate::database::{DEFAULT_DB_PATH, LogbookDatabase};
-use crate::models::{
+use crate::core::models::{
     ActivityRecord, AppDatabase, DashboardSummary, DocumentKind, DocumentRecord, IdentitasKp,
     LogbookEntry, LogbookStatus, LogbookSyncStatus, Role, SupervisorNote, SupervisorSource,
     UserAccount,
 };
+use crate::storage::database::{DEFAULT_DB_PATH, LogbookDatabase};
 use std::fs;
 use std::path::{Path, PathBuf};
 

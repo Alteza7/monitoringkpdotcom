@@ -1,4 +1,4 @@
-use crate::monitoring_types::{
+use crate::core::monitoring_types::{
     ApiErrorResponse, MonitoringOverviewResponse, MonitoringStudentLogbooksResponse,
 };
 use reqwest::{Client, StatusCode, Url};
