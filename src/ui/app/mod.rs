@@ -11,6 +11,29 @@ use monitoringkpdotcom::storage::repository::MockRepository;
 use reqwest::Client;
 use std::sync::mpsc::Receiver;
 
+#[derive(serde::Deserialize)]
+struct ProfilFile {
+    identitas: monitoringkpdotcom::core::models::IdentitasKp,
+}
+
+pub(super) fn muat_profil_lokal(nrp: &str) -> Option<monitoringkpdotcom::core::models::IdentitasKp> {
+    let raw = std::fs::read_to_string("data/mock_db_2.json").ok()?;
+    let file: ProfilFile = serde_json::from_str(&raw).ok()?;
+    (file.identitas.nrp == nrp).then_some(file.identitas)
+}
+
+pub(super) fn tanggal_indo(iso: &str) -> String {
+    const BULAN: [&str; 12] = [
+        "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+        "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+    ];
+    use chrono::Datelike;
+    match chrono::NaiveDate::parse_from_str(iso, "%Y-%m-%d") {
+        Ok(d) => format!("{} {} {}", d.day(), BULAN[d.month0() as usize], d.year()),
+        Err(_) => iso.to_string(),
+    }
+}
+
 pub(super) const MAX_WEEK: u32 = 24;
 
 pub(super) fn today() -> String {
@@ -200,6 +223,8 @@ pub struct App {
     pub(super) pens_biodata: Option<PensBiodata>,
     pub(super) pens_biodata_rx: Option<Receiver<Result<PensBiodata, String>>>,
     pub(super) pens_biodata_attempted: bool,
+    /// Identitas KP dari data/mock_db_2.json, hanya bila NRP-nya cocok.
+    pub(super) profil_lokal: Option<monitoringkpdotcom::core::models::IdentitasKp>,
 }
 
 impl App {
@@ -241,6 +266,7 @@ impl App {
             pens_biodata: None,
             pens_biodata_rx: None,
             pens_biodata_attempted: false,
+            profil_lokal: None,
         }
     }
 

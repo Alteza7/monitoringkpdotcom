@@ -1,4 +1,4 @@
-use super::{App, PensActionResult, PensBiodata, PensFetchSource};
+use super::{App, PensActionResult, PensBiodata, PensFetchSource, muat_profil_lokal};
 use crate::ui::auth::LoginForm;
 use eframe::egui;
 use monitoringkpdotcom::core::models::{Role, Session};
@@ -64,6 +64,7 @@ impl App {
             self.last_activity = ctx.input(|i| i.time);
         }
 
+        self.profil_lokal = identity.nrp.as_deref().and_then(muat_profil_lokal);
         self.pens_connection = Some((client, identity));
         match page {
             Ok((entries, form_ctx)) => {
