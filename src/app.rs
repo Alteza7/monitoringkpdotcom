@@ -100,6 +100,29 @@ struct PensBiodata {
     periode_kp: String,
 }
 
+#[derive(serde::Deserialize)]
+struct ProfilFile {
+    identitas: crate::models::IdentitasKp,
+}
+
+fn muat_profil_lokal(nrp: &str) -> Option<crate::models::IdentitasKp> {
+    let raw = std::fs::read_to_string(format!("data/mock_db_2.json")).ok()?;
+    let file: ProfilFile = serde_json::from_str(&raw).ok()?;
+    (file.identitas.nrp == nrp).then_some(file.identitas)
+}
+
+fn tanggal_indo(iso: &str) -> String {
+    const BULAN: [&str; 12] = [
+        "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+        "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+    ];
+    use chrono::Datelike;
+    match chrono::NaiveDate::parse_from_str(iso, "%Y-%m-%d") {
+        Ok(d) => format!("{} {} {}", d.day(), BULAN[d.month0() as usize], d.year()),
+        Err(_) => iso.to_string(),
+    }
+}
+
 enum PortalTableAction {
     OpenFoto { url: String, title: String },
     OpenProgres { url: String, title: String },
@@ -202,6 +225,7 @@ pub struct App {
     pens_biodata: Option<PensBiodata>,
     pens_biodata_rx: Option<Receiver<Result<PensBiodata, String>>>,
     pens_biodata_attempted: bool,
+    profil_lokal: Option<crate::models::IdentitasKp>,
 }
 
 impl App {
@@ -243,6 +267,7 @@ impl App {
             pens_biodata: None,
             pens_biodata_rx: None,
             pens_biodata_attempted: false,
+            profil_lokal: None,
         }
     }
 
@@ -310,8 +335,8 @@ impl App {
             self.logged_in = true;
             self.login = LoginForm::default();
             self.last_activity = ctx.input(|i| i.time);
-        }
-
+               }
+        self.profil_lokal = identity.nrp.as_deref().and_then(muat_profil_lokal);
         self.pens_connection = Some((client, identity));
         match page {
             Ok((entries, form_ctx)) => {
@@ -1907,63 +1932,49 @@ impl App {
     }
 
     /// Hanya data yang benar-benar berasal dari akun CAS / lembar cetak MIS PENS.
+       /// Data MIS PENS diutamakan, kecuali periode (JSON lokal lebih dulu).
     fn render_profil(&mut self, ui: &mut egui::Ui) {
         let Some((_, id)) = &self.pens_connection else {
             return;
         };
         let nama = id.nama.as_deref().unwrap_or("");
         let nrp = id.nrp.as_deref().unwrap_or("");
-        let (pembimbing, tempat_kp, tanggal_kp) = match &self.pens_biodata {
-            Some(bio) => (
-                bio.pembimbing.as_str(),
-                bio.tempat_kp.as_str(),
-                bio.periode_kp.as_str(),
-            ),
-            None => ("", "", ""),
-        };
-        let loading_bio = self.pens_biodata_rx.is_some();
+        let lokal = self.profil_lokal.as_ref().filter(|p| p.nrp == nrp);
+        let bio = self.pens_biodata.as_ref();
+
+        let pembimbing = bio
+            .map(|b| b.pembimbing.as_str())
+            .filter(|v| !v.is_empty())
+            .or_else(|| lokal.map(|p| p.pembimbing_pens.as_str()))
+            .unwrap_or("");
+        let pembimbing_perusahaan = lokal.map_or("", |p| p.pembimbing_perusahaan.as_str());
+        let tempat_kp = bio
+            .map(|b| b.tempat_kp.as_str())
+            .filter(|v| !v.is_empty())
+            .or_else(|| lokal.map(|p| p.tempat_kp.as_str()))
+            .unwrap_or("");
+        let periode = lokal
+            .map(|p| format!("{} s.d. {}", tanggal_indo(&p.tanggal_mulai), tanggal_indo(&p.tanggal_selesai)))
+            .or_else(|| bio.map(|b| b.periode_kp.clone()))
+            .unwrap_or_default();
+        let tahun_semester = lokal
+            .map(|p| format!("{} ({})", p.tahun_ajaran, p.semester))
+            .unwrap_or_default();
 
         pop(ui, 0, self.umur, |ui| {
-            theme::window_card(ui, "Profil Mahasiswa", Some("Dari MIS PENS"), |ui| {
-                let rows = [
-                    ("Nama", nama),
-                    ("NRP", nrp),
-                    ("Pembimbing", pembimbing),
-                    ("Tempat KP", tempat_kp),
-                    ("Tanggal KP", tanggal_kp),
-                ];
-                render_bordered_kv_table(
-                    ui,
-                    "A. BIODATA MAHASISWA",
-                    &rows,
-                    160.0,
-                    theme::text(),
-                    theme::text(),
-                    theme::surface_top(),
-                    theme::surface_bottom(),
-                    theme::border_strong(),
-                );
-                ui.add_space(10.0);
-                if loading_bio {
-                    ui.label(
-                        RichText::new("Memuat data pembimbing, tempat KP, dan tanggal KP dari MIS PENS…")
-                            .size(11.5)
-                            .color(theme::muted()),
-                    );
-                } else if self.pens_biodata.is_none() {
-                    ui.label(
-                        RichText::new(
-                            "Data pembimbing, tempat KP, dan tanggal KP akan terisi otomatis setelah terdapat minimal 1 entri logbook yang memiliki lembar cetak.",
-                        )
-                        .size(11.5)
-                        .color(theme::dim()),
-                    );
-                }
-                ui.label(
-                    RichText::new(crate::portal::LOGBOOK_ACADEMIC_CONTEXT)
-                        .size(12.0)
-                        .color(theme::muted()),
-                );
+            theme::window_card(ui, "Identitas KP", None, |ui| {
+                egui::Grid::new("identitas_grid")
+                    .num_columns(2)
+                    .spacing([14.0, 6.0])
+                    .show(ui, |ui| {
+                        info_row(ui, "Nama", nama);
+                        info_row(ui, "NRP", nrp);
+                        info_row(ui, "Pembimbing PENS", pembimbing);
+                        info_row(ui, "Pembimbing perusahaan", pembimbing_perusahaan);
+                        info_row(ui, "Tempat KP", tempat_kp);
+                        info_row(ui, "Periode", &periode);
+                        info_row(ui, "Tahun / Semester", &tahun_semester);
+                    });
             });
         });
     }
@@ -2088,6 +2099,13 @@ impl eframe::App for App {
         self.render_pens_delete_modal(ui.ctx());
         theme::paint_fade(ui.ctx());
     }
+}
+
+fn info_row(ui: &mut egui::Ui, label: &str, value: &str) {
+    let value = if value.trim().is_empty() { "—" } else { value };
+    ui.label(RichText::new(label).size(11.5).color(theme::dim()));
+    ui.label(RichText::new(value).size(12.0).color(theme::text()));
+    ui.end_row();
 }
 
 pub(crate) fn render_bordered_kv_table(
