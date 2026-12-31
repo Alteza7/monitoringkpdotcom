@@ -356,9 +356,28 @@ pub async fn fetch_logbook_entries(
     identity: &StudentIdentity,
     minggu: u32,
 ) -> Result<Vec<PortalLogbookEntry>, PortalError> {
+    let term = configured_logbook_term();
+    fetch_logbook_entries_for_term(client, identity, minggu, &term.tahun, &term.semester).await
+}
+
+pub async fn fetch_logbook_entries_for_term(
+    client: &Client,
+    identity: &StudentIdentity,
+    minggu: u32,
+    tahun: &str,
+    semester: &str,
+) -> Result<Vec<PortalLogbookEntry>, PortalError> {
     if !(1..=24).contains(&minggu) {
         return Err(PortalError::Parsing(
             "Minggu logbook harus berada pada rentang 1–24".to_string(),
+        ));
+    }
+
+    let tahun = tahun.trim();
+    let semester = semester.trim();
+    if tahun.is_empty() || semester.is_empty() {
+        return Err(PortalError::Parsing(
+            "Tahun dan semester logbook wajib diisi".to_string(),
         ));
     }
 
@@ -367,18 +386,11 @@ pub async fn fetch_logbook_entries(
         .as_deref()
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| PortalError::HtmlChanged("NRP akun PENS tidak ditemukan".to_string()))?;
-    let term = configured_logbook_term();
     let sid = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64();
-    let week_url = build_logbook_week_url(
-        nrp,
-        &term.tahun,
-        &term.semester,
-        minggu,
-        &format!("{sid:.9}"),
-    )?;
+    let week_url = build_logbook_week_url(nrp, tahun, semester, minggu, &format!("{sid:.9}"))?;
 
     let (status, final_url, html) = send_manual(client, Method::GET, week_url, None).await?;
     let week_doc = ensure_portal_response(status, &final_url, &html)?;
@@ -386,8 +398,8 @@ pub async fn fetch_logbook_entries(
     for entry in &mut entries {
         entry.minggu = Some(minggu.to_string());
         entry.nrp = Some(nrp.to_string());
-        entry.tahun_akademik = Some(term.tahun.clone());
-        entry.semester = Some(term.semester.clone());
+        entry.tahun_akademik = Some(tahun.to_string());
+        entry.semester = Some(semester.to_string());
     }
     Ok(entries)
 }

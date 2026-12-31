@@ -130,7 +130,13 @@ impl App {
     }
 
     fn logout(&mut self) {
-        if self.repo.identitas().nrp != NRP_AUFA {
+        let cas_was_connected = self.pens_connection.is_some();
+        if cas_was_connected {
+            self.repo = MockRepository::load_or_seed(MOCK_DB_PATH)
+                .with_profile("Aufa Muzaki Dipo Alam", NRP_AUFA);
+            self.repo2 = MockRepository::load_or_seed("data/mock_db_2.json")
+                .with_profile("Moch. Rassya Ahyari Fadhil", NRP_RASSYA);
+        } else if self.repo.identitas().nrp != NRP_AUFA {
             std::mem::swap(&mut self.repo, &mut self.repo2);
         }
         self.logged_in = false;
@@ -181,8 +187,12 @@ impl App {
                                 crate::portal::deduplicate_portal_entries(entries);
                             for entry in &mut entries {
                                 entry.nrp = identity.nrp.clone();
-                                entry.tahun_akademik = identity.tahun_akademik.clone();
-                                entry.semester = identity.semester.clone();
+                                if entry.tahun_akademik.is_none() {
+                                    entry.tahun_akademik = identity.tahun_akademik.clone();
+                                }
+                                if entry.semester.is_none() {
+                                    entry.semester = identity.semester.clone();
+                                }
                             }
                             entries
                         })
@@ -209,11 +219,53 @@ impl App {
                             .or(identity.nama.as_deref())
                             .unwrap_or("akun PENS")
                             .to_string();
+                        if !self.logged_in {
+                            if let Some(nrp) = identity.nrp.as_deref() {
+                                let name = identity
+                                    .nama
+                                    .as_deref()
+                                    .filter(|value| !value.trim().is_empty())
+                                    .unwrap_or("Mahasiswa PENS");
+                                match crate::repository::MockRepository::for_authenticated_student(
+                                    name, nrp,
+                                ) {
+                                    Ok(repo) => {
+                                        self.repo = repo;
+                                        self.session = crate::models::Session {
+                                            user_id: None,
+                                            username: nrp.to_string(),
+                                            display_name: name.to_string(),
+                                            role: crate::models::Role::Mahasiswa,
+                                            started_at: chrono::Utc::now()
+                                                .format("%Y-%m-%d %H:%M:%S")
+                                                .to_string(),
+                                            timeout_minutes: 30,
+                                            active: true,
+                                        };
+                                        self.logged_in = true;
+                                        self.last_activity = ctx.input(|i| i.time);
+                                        self.active_section = NavSection::Logbook;
+                                    }
+                                    Err(error) => {
+                                        self.pens_message = Some(format!(
+                                            "Identitas PENS terverifikasi, tetapi database gagal dibuka: {error}"
+                                        ));
+                                    }
+                                }
+                            }
+                        }
                         self.pens_connection = Some((client, identity));
                         match entries {
                             Ok(entries) => {
+                                let sync_summary = self
+                                    .repo
+                                    .sync_portal_entries(&entries)
+                                    .map(|(imported, conflicts)| {
+                                        format!("; sinkron {imported} entri, {conflicts} konflik")
+                                    })
+                                    .unwrap_or_else(|error| format!("; sinkron gagal: {error}"));
                                 self.pens_message = Some(format!(
-                                    "Logbook PENS minggu {} diperbarui: {} entri untuk {account}.",
+                                    "Logbook PENS minggu {} diperbarui: {} entri untuk {account}{sync_summary}.",
                                     self.pens_week,
                                     entries.len()
                                 ));
@@ -243,14 +295,10 @@ impl App {
     fn render_pens_connection(&mut self, ui: &mut egui::Ui) {
         theme::window_card(
             ui,
-            "Koneksi PENS (CAS)",
-            Some("Opsional — login aplikasi tetap terpisah"),
+            "Logbook PENS",
+            Some("Sinkronisasi berdasarkan sesi CAS mahasiswa"),
             |ui| {
                 if let Some((_, identity)) = &self.pens_connection {
-                    ui.label(
-                        RichText::new("Akun PENS terhubung untuk sesi aplikasi ini.")
-                            .color(theme::text()),
-                    );
                     if let Some(name) = identity.nama.as_deref() {
                         ui.label(format!("Nama: {name}"));
                     }
@@ -262,6 +310,7 @@ impl App {
                             .size(12.0)
                             .color(theme::muted()),
                     );
+
                     let sedang_memuat = self.pens_connect_rx.is_some();
                     let client = self
                         .pens_connection
@@ -293,7 +342,7 @@ impl App {
                                 .button(if sedang_memuat {
                                     "Memuat logbook…"
                                 } else {
-                                    "Refresh logbook dari CAS"
+                                    "Refresh minggu ini"
                                 })
                                 .clicked()
                             {
@@ -310,47 +359,12 @@ impl App {
                             );
                         }
                     }
-                    if theme::secondary_button(ui, "Putuskan akun PENS").clicked() {
-                        self.pens_connection = None;
-                        self.pens_entries = None;
-                        self.pens_message = Some("Koneksi PENS diputus.".to_string());
-                    }
                 } else {
-                    ui.label(RichText::new("Gunakan akun PENS untuk menghubungkan sesi CAS. Kredensial tidak disimpan.").size(12.0).color(theme::muted()));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.pens_username)
-                            .hint_text("Username / email PENS")
-                            .desired_width(300.0),
+                    ui.label(
+                        RichText::new("Data PENS akan terhubung setelah login CAS mahasiswa.")
+                            .size(12.0)
+                            .color(theme::muted()),
                     );
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.pens_password)
-                            .password(true)
-                            .hint_text("Password PENS")
-                            .desired_width(300.0),
-                    );
-                    let sedang_menghubungkan = self.pens_connect_rx.is_some();
-                    if sedang_menghubungkan {
-                        ui.label(RichText::new("Menghubungkan ke CAS…").color(theme::muted()));
-                    }
-                    if ui
-                        .add_enabled(
-                            !sedang_menghubungkan,
-                            egui::Button::new("Hubungkan akun PENS"),
-                        )
-                        .clicked()
-                    {
-                        let username = self.pens_username.trim().to_owned();
-                        let password = std::mem::take(&mut self.pens_password);
-                        if username.is_empty() || password.is_empty() {
-                            self.pens_message =
-                                Some("Isi username dan password PENS terlebih dahulu.".to_string());
-                        } else {
-                            self.start_pens_fetch(
-                                PensFetchSource::Login { username, password },
-                                self.pens_week,
-                            );
-                        }
-                    }
                 }
                 if let Some(message) = &self.pens_message {
                     ui.add_space(4.0);
@@ -380,11 +394,11 @@ impl App {
                     if section == NavSection::Admin && !self.session.can_access_admin() {
                         continue;
                     }
-                    if section == NavSection::Monitoring && !self.session.can_access_admin() {
-                        continue;
-                    }
                     if self.session.role == crate::models::Role::Mahasiswa
-                        && !matches!(section, NavSection::Beranda | NavSection::Logbook)
+                        && !matches!(
+                            section,
+                            NavSection::Beranda | NavSection::Logbook | NavSection::Monitoring
+                        )
                     {
                         continue;
                     }
@@ -436,6 +450,7 @@ impl App {
     }
 
     fn render_beranda(&mut self, ui: &mut egui::Ui) {
+        self.monitor.ensure_loaded();
         pop(ui, 0, self.umur, |ui| {
             theme::window_card(ui, "Pengumuman", None, |ui| self.monitor.daftar(ui, 3));
         });
@@ -513,6 +528,7 @@ impl App {
 
     fn render_logbook_preview(&mut self, ui: &mut egui::Ui) {
         self.render_pens_connection(ui);
+
         pop(ui, 0, self.umur, |ui| {
             theme::window_card(ui, "Daftar Logbook Harian", None, |ui| {
                 ui.horizontal(|ui| {
@@ -524,121 +540,61 @@ impl App {
                     );
                 });
 
-                if self.pens_connection.is_some() {
-                    if let Some(portal_entries) = self.pens_entries.clone() {
-                        let query = self.logbook_search.trim().to_lowercase();
-                        let portal_entries: Vec<_> = portal_entries
-                            .into_iter()
-                            .filter(|entry| {
-                                query.is_empty()
-                                    || [
-                                        entry.tanggal.as_deref().unwrap_or(""),
-                                        entry.kegiatan.as_deref().unwrap_or(""),
-                                        entry.mata_kuliah.as_deref().unwrap_or(""),
-                                    ]
-                                    .iter()
-                                    .any(|value| value.to_lowercase().contains(&query))
-                            })
-                            .collect();
-                        render_portal_logbook_table(ui, &portal_entries);
-                        ui.label(
-                            RichText::new(
-                                "Data ditampilkan langsung dari CAS PENS dan bersifat read-only.",
-                            )
-                            .size(12.5)
+                if let Some(portal_entries) = self.pens_entries.clone() {
+                    let query = self.logbook_search.trim().to_lowercase();
+                    let portal_entries: Vec<_> = portal_entries
+                        .into_iter()
+                        .filter(|entry| {
+                            query.is_empty()
+                                || [
+                                    entry.tanggal.as_deref().unwrap_or(""),
+                                    entry.kegiatan.as_deref().unwrap_or(""),
+                                    entry.mata_kuliah.as_deref().unwrap_or(""),
+                                ]
+                                .iter()
+                                .any(|value| value.to_lowercase().contains(&query))
+                        })
+                        .collect();
+                    render_portal_logbook_table(ui, &portal_entries);
+                    ui.label(
+                        RichText::new(
+                            "Data ditampilkan langsung dari CAS PENS dan bersifat read-only.",
+                        )
+                        .size(12.5)
+                        .color(theme::muted()),
+                    );
+                } else if self.pens_connection.is_some() {
+                    ui.label(
+                        RichText::new("Belum ada hasil untuk minggu PENS yang dipilih.")
+                            .size(13.5)
                             .color(theme::muted()),
-                        );
-                    } else {
-                        ui.label(
-                            RichText::new("Data CAS belum berhasil dimuat. Gunakan tombol refresh di atas untuk mencoba lagi.")
-                                .size(13.5)
-                                .color(theme::muted()),
-                        );
-                    }
+                    );
                 } else {
-                    let entries = if self.logbook_search.trim().is_empty() {
-                        self.repo.logbooks().to_vec()
-                    } else {
-                        match self.repo.search_logbooks(&self.logbook_search) {
-                            Ok(entries) => entries,
-                            Err(error) => {
-                                self.notice = Some(format!("Pencarian gagal: {error}"));
-                                Vec::new()
-                            }
-                        }
-                    };
-
-                    render_rekap_table(ui, &entries);
-
-                    if !entries.is_empty() {
-                        ui.add_space(10.0);
-                        ui.label(RichText::new("Kelola entri").size(13.5).strong());
-                        for entry in entries {
-                            ui.horizontal(|ui| {
-                                ui.label(format!("{} • {}", entry.tanggal, entry.jam_mulai));
-                                ui.label(truncate_chars(&entry.kegiatan, 48));
-                                if theme::secondary_button(ui, "Edit").clicked() {
-                                    self.form.load(&entry);
-                                    self.edit_logbook = Some(entry.clone());
-                                    self.delete_confirm = None;
-                                }
-                                if theme::secondary_button(ui, "Hapus").clicked() {
-                                    self.delete_confirm = Some(entry.id);
-                                    self.edit_logbook = None;
-                                }
-                            });
-                        }
-                    }
-
-                    if let Some(id) = self.delete_confirm {
-                        ui.separator();
-                        ui.label(
-                            RichText::new(format!(
-                                "Hapus logbook ID #{id}? Tindakan ini tidak dapat dibatalkan."
-                            ))
+                    ui.label(
+                        RichText::new("Logbook PENS akan muncul setelah login CAS mahasiswa.")
+                            .size(13.5)
                             .color(theme::muted()),
-                        );
-                        ui.horizontal(|ui| {
-                            if theme::primary_button(ui, "Ya, hapus").clicked() {
-                                match self.repo.delete_logbook(id) {
-                                    Ok(()) => {
-                                        self.delete_confirm = None;
-                                        self.notice =
-                                            Some(format!("Logbook #{id} berhasil dihapus."));
-                                    }
-                                    Err(error) => {
-                                        self.notice = Some(format!("Gagal menghapus: {error}"));
-                                    }
-                                }
-                            }
-                            if theme::secondary_button(ui, "Batal").clicked() {
-                                self.delete_confirm = None;
-                            }
-                        });
-                    }
+                    );
+                }
 
-                    if let Some(original) = self.edit_logbook.clone() {
-                        ui.separator();
-                        ui.label(RichText::new("Edit logbook").size(13.0).strong());
-                        if let Some((mut entry, warnings)) = self.form.show(ui, original.minggu) {
-                            entry.id = original.id;
-                            entry.sync_status = original.sync_status;
-                            entry.created_at = original.created_at;
-                            entry.updated_at = original.updated_at;
-                            match self.repo.update_logbook(entry) {
-                                Ok(()) => {
-                                    self.edit_logbook = None;
-                                    self.form.clear();
-                                    self.notice =
-                                        Some(format!("Logbook diperbarui. {}", warnings.join(" ")));
-                                }
-                                Err(error) => {
-                                    self.notice = Some(format!("Gagal memperbarui: {error}"));
-                                }
-                            }
+                ui.add_space(12.0);
+                let notes = self.repo.notes_by_week(self.pens_week);
+                theme::window_card(ui, "Catatan Pembimbing — Minggu", None, |ui| {
+                    if notes.is_empty() {
+                        ui.label(
+                            RichText::new("Belum ada catatan dosen atau pembimbing industri untuk minggu ini.")
+                                .size(12.5)
+                                .color(theme::dim()),
+                        );
+                    } else {
+                        for note in notes {
+                            theme::status_badge(ui, "▪", note.source.label());
+                            ui.label(RichText::new(&note.author).size(12.0).strong());
+                            ui.label(RichText::new(&note.isi).size(12.0).color(theme::muted()));
+                            ui.add_space(6.0);
                         }
                     }
-                }
+                });
             });
         });
     }
@@ -827,26 +783,59 @@ impl eframe::App for App {
             self.last_activity = now;
         }
         if !self.logged_in {
-            if let Some(session) = auth::login_screen(ui, &mut self.login) {
-                match session.username.as_str() {
-                    "rasya" => {
-                        if self.repo.identitas().nrp != NRP_RASSYA {
-                            std::mem::swap(&mut self.repo, &mut self.repo2);
+            if let Some(action) =
+                auth::login_screen(ui, &mut self.login, self.pens_connect_rx.is_some())
+            {
+                match action {
+                    auth::LoginAction::OpenMonitoring => {
+                        self.session = Session::guest();
+                        self.logged_in = true;
+                        self.active_section = NavSection::Monitoring;
+                        self.last_activity = now;
+                        self.monitor.refresh();
+                    }
+                    auth::LoginAction::Submit(credentials) => {
+                        match auth::authenticate_local_privileged(
+                            &credentials.username,
+                            &credentials.password,
+                        ) {
+                            Ok(Some(session)) => {
+                                match session.username.as_str() {
+                                    "rasya" => {
+                                        if self.repo.identitas().nrp != NRP_RASSYA {
+                                            std::mem::swap(&mut self.repo, &mut self.repo2);
+                                        }
+                                    }
+                                    "aufa" | "admin" => {
+                                        if self.repo.identitas().nrp != NRP_AUFA {
+                                            std::mem::swap(&mut self.repo, &mut self.repo2);
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                                self.session = session;
+                                self.logged_in = true;
+                                self.last_activity = now;
+                            }
+                            Ok(None) => {
+                                self.start_pens_fetch(
+                                    PensFetchSource::Login {
+                                        username: credentials.username,
+                                        password: credentials.password,
+                                    },
+                                    self.active_week,
+                                );
+                            }
+                            Err(error) => {
+                                self.login.error = Some(error);
+                            }
                         }
                     }
-                    "aufa" | "admin" => {
-                        if self.repo.identitas().nrp != NRP_AUFA {
-                            std::mem::swap(&mut self.repo, &mut self.repo2);
-                        }
-                    }
-                    _ => {}
                 }
-                self.session = session;
-                self.logged_in = true;
-                self.last_activity = now;
             }
             return;
         }
+        self.monitor.poll(ui.ctx());
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs(30));
 
@@ -858,20 +847,20 @@ impl eframe::App for App {
             self.active_week = total_weeks;
         }
 
-        if self.session.role == crate::models::Role::Tamu {
-            if self.monitor.show(ui, [&self.repo, &self.repo2]) {
+        if matches!(
+            self.session.role,
+            crate::models::Role::Tamu | crate::models::Role::Pembimbing
+        ) {
+            if self.monitor.show(ui, "Keluar") {
                 self.logout();
             }
             theme::paint_fade(ui.ctx());
             return;
         }
 
-        if matches!(
-            self.session.role,
-            crate::models::Role::Tamu | crate::models::Role::Pembimbing
-        ) {
-            if self.monitor.show(ui, [&self.repo, &self.repo2]) {
-                self.logout();
+        if self.active_section == NavSection::Monitoring {
+            if self.monitor.show(ui, "Kembali") {
+                self.active_section = NavSection::Beranda;
             }
             theme::paint_fade(ui.ctx());
             return;
@@ -917,11 +906,7 @@ impl eframe::App for App {
                                     NavSection::Catatan => self.render_catatan_preview(ui),
                                     NavSection::Profil => self.render_profil(ui),
                                     NavSection::Admin => self.render_admin_gate(ui),
-                                    NavSection::Monitoring => {
-                                        if self.monitor.show(ui, [&self.repo, &self.repo2]) {
-                                            self.logout();
-                                        }
-                                    }
+                                    NavSection::Monitoring => {}
                                 }
                             });
                     });
@@ -1150,6 +1135,7 @@ fn table_cell(ui: &mut egui::Ui, width: f32, text: &str, size: f32, color: Color
     );
 }
 
+#[allow(dead_code)]
 pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
     let mut chars = text.chars();
     let collected: String = chars.by_ref().take(max_chars).collect();

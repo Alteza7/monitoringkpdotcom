@@ -160,6 +160,7 @@ mod tests {
     fn sample_entry() -> LogbookEntry {
         LogbookEntry {
             id: 1,
+            portal_id: None,
             minggu: 1,
             tanggal: "2026-12-28".to_string(),
             jam_mulai: "08:00".to_string(),

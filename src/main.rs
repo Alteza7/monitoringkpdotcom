@@ -5,6 +5,8 @@ mod database;
 mod form;
 mod models;
 mod monitor;
+mod monitoring_api_client;
+mod monitoring_types;
 mod portal;
 mod repository;
 mod theme;

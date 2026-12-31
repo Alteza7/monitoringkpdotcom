@@ -73,6 +73,7 @@ impl LogbookForm {
 
         let entry = LogbookEntry {
             id: 0,
+            portal_id: None,
             minggu,
             tanggal: self.tanggal.iso(),
             jam_mulai: format!("{:02}:{:02}", self.mulai.0, self.mulai.1),
