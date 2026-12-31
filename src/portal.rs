@@ -1777,7 +1777,7 @@ fn parse_cetak_sheet(
                     "nrp" => sheet.nrp = val,
                     "pembimbing" => sheet.pembimbing = val,
                     "tempat kp" => sheet.tempat_kp = val,
-                    "periode kp" => sheet.periode_kp = val,
+                    "periode kp" | "tanggal kp" => sheet.periode_kp = val,
                     "tanggal" => sheet.tanggal = val,
                     "jam mulai" => sheet.jam_mulai = val,
                     "jam selesai" => sheet.jam_selesai = val,

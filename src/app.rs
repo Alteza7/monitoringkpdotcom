@@ -94,6 +94,12 @@ enum PortalFileLoadResult {
     },
 }
 
+struct PensBiodata {
+    pembimbing: String,
+    tempat_kp: String,
+    periode_kp: String,
+}
+
 enum PortalTableAction {
     OpenFoto { url: String, title: String },
     OpenProgres { url: String, title: String },
@@ -193,6 +199,9 @@ pub struct App {
     foto_viewer: Option<FotoViewerState>,
     cetak_viewer: Option<CetakViewerState>,
     progres_loading_url: Option<String>,
+    pens_biodata: Option<PensBiodata>,
+    pens_biodata_rx: Option<Receiver<Result<PensBiodata, String>>>,
+    pens_biodata_attempted: bool,
 }
 
 impl App {
@@ -231,6 +240,9 @@ impl App {
             foto_viewer: None,
             cetak_viewer: None,
             progres_loading_url: None,
+            pens_biodata: None,
+            pens_biodata_rx: None,
+            pens_biodata_attempted: false,
         }
     }
 
@@ -317,6 +329,7 @@ impl App {
                 ));
                 self.pens_form_ctx = Some(form_ctx);
                 self.pens_entries = Some(entries);
+                self.maybe_fetch_pens_biodata();
             }
             Err(error) => {
                 self.pens_message = Some(format!("Logbook gagal diambil: {error}"));
@@ -377,6 +390,75 @@ impl App {
             })();
             let _ = sender.send(result);
         });
+    }
+
+    fn maybe_fetch_pens_biodata(&mut self) {
+        if self.pens_biodata.is_some()
+            || self.pens_biodata_rx.is_some()
+            || self.pens_biodata_attempted
+        {
+            return;
+        }
+        let Some((client, _)) = self.pens_connection.as_ref() else {
+            return;
+        };
+        let Some(entry) = self
+            .pens_entries
+            .as_ref()
+            .and_then(|list| list.iter().find(|e| e.cetak_url.is_some()))
+        else {
+            return;
+        };
+        let Some(url) = entry.cetak_url.clone() else {
+            return;
+        };
+        let portal_id = entry.portal_id.clone();
+        let client = client.clone();
+        let (sender, receiver) = mpsc::channel();
+        self.pens_biodata_attempted = true;
+        self.pens_biodata_rx = Some(receiver);
+
+        thread::spawn(move || {
+            let result = (|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|error| format!("Runtime jaringan gagal dibuat: {error}"))?;
+                runtime.block_on(async move {
+                    let sheet = crate::portal::fetch_portal_cetak_sheet(
+                        &client,
+                        &url,
+                        portal_id.as_deref(),
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+                    Ok(PensBiodata {
+                        pembimbing: sheet.pembimbing,
+                        tempat_kp: sheet.tempat_kp,
+                        periode_kp: sheet.periode_kp,
+                    })
+                })
+            })();
+            let _ = sender.send(result);
+        });
+    }
+
+    fn poll_pens_biodata(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.pens_biodata_rx.as_ref() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Ok(biodata)) => {
+                self.pens_biodata_rx = None;
+                self.pens_biodata = Some(biodata);
+            }
+            Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+                self.pens_biodata_rx = None;
+            }
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(120));
+            }
+        }
     }
 
     fn start_portal_foto_fetch(&mut self, url: String, title: String) {
@@ -606,6 +688,11 @@ impl App {
                                 egui::TextureOptions::LINEAR,
                             ))
                         });
+                        self.pens_biodata = Some(PensBiodata {
+                            pembimbing: sheet.pembimbing.clone(),
+                            tempat_kp: sheet.tempat_kp.clone(),
+                            periode_kp: sheet.periode_kp.clone(),
+                        });
                         viewer.saved_path = saved_path;
                         viewer.logo_texture = logo_texture;
                         viewer.sheet = Some(sheet);
@@ -786,78 +873,45 @@ impl App {
                                     );
                                     ui.add_space(8.0);
 
-                                    let section_hdr = |ui: &mut egui::Ui, label: &str| {
-                                        ui.label(
-                                            RichText::new(label).size(12.5).strong().color(ink),
-                                        );
-                                        ui.add_space(3.0);
-                                    };
-                                    let field_row = |ui: &mut egui::Ui, k: &str, v: &str| {
-                                        ui.label(RichText::new(k).size(12.0).color(ink));
-                                        ui.label(
-                                            RichText::new(format!(
-                                                ": {}",
-                                                if v.is_empty() { "—" } else { v }
-                                            ))
-                                            .size(12.0)
-                                            .color(ink),
-                                        );
-                                        ui.end_row();
-                                    };
-
-                                    section_hdr(ui, "A. BIODATA MAHASISWA");
-                                    egui::Grid::new("cetak_bio_grid")
-                                        .num_columns(2)
-                                        .spacing([12.0, 4.0])
-                                        .show(ui, |ui| {
-                                            field_row(ui, "Nama", &sheet.nama);
-                                            field_row(ui, "NRP", &sheet.nrp);
-                                            field_row(ui, "Pembimbing", &sheet.pembimbing);
-                                            field_row(ui, "Tempat KP", &sheet.tempat_kp);
-                                            field_row(ui, "Periode KP", &sheet.periode_kp);
-                                        });
+                                    let cetak_bio_rows = [
+                                        ("Nama", sheet.nama.as_str()),
+                                        ("NRP", sheet.nrp.as_str()),
+                                        ("Pembimbing", sheet.pembimbing.as_str()),
+                                        ("Tempat KP", sheet.tempat_kp.as_str()),
+                                        ("Tanggal KP", sheet.periode_kp.as_str()),
+                                    ];
+                                    render_bordered_kv_table(
+                                        ui,
+                                        "A. BIODATA MAHASISWA",
+                                        &cetak_bio_rows,
+                                        170.0,
+                                        ink,
+                                        ink,
+                                        Color32::WHITE,
+                                        Color32::from_rgb(244, 244, 244),
+                                        line,
+                                    );
                                     ui.add_space(10.0);
 
-                                    section_hdr(ui, "B. LOGBOOK KEGIATAN HARIAN");
-                                    egui::Grid::new("cetak_log_grid")
-                                        .num_columns(2)
-                                        .spacing([12.0, 4.0])
-                                        .show(ui, |ui| {
-                                            field_row(ui, "Tanggal", &sheet.tanggal);
-                                            field_row(ui, "Jam Mulai", &sheet.jam_mulai);
-                                            field_row(ui, "Jam Selesai", &sheet.jam_selesai);
-                                            ui.label(
-                                                RichText::new("Kegiatan/Materi")
-                                                    .size(12.0)
-                                                    .color(ink),
-                                            );
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(format!(
-                                                        ": {}",
-                                                        if sheet.kegiatan.is_empty() {
-                                                            "—"
-                                                        } else {
-                                                            &sheet.kegiatan
-                                                        }
-                                                    ))
-                                                    .size(12.0)
-                                                    .color(ink),
-                                                )
-                                                .wrap(),
-                                            );
-                                            ui.end_row();
-                                            field_row(
-                                                ui,
-                                                "Sesuai mata kuliah",
-                                                &sheet.sesuai_kuliah,
-                                            );
-                                            field_row(
-                                                ui,
-                                                "Jika Ya, mata kuliah",
-                                                &sheet.mata_kuliah,
-                                            );
-                                        });
+                                    let cetak_log_rows = [
+                                        ("Tanggal", sheet.tanggal.as_str()),
+                                        ("Jam Mulai", sheet.jam_mulai.as_str()),
+                                        ("Jam Selesai", sheet.jam_selesai.as_str()),
+                                        ("Kegiatan/Materi", sheet.kegiatan.as_str()),
+                                        ("Sesuai mata kuliah", sheet.sesuai_kuliah.as_str()),
+                                        ("Jika Ya, mata kuliah", sheet.mata_kuliah.as_str()),
+                                    ];
+                                    render_bordered_kv_table(
+                                        ui,
+                                        "B. LOGBOOK KEGIATAN HARIAN",
+                                        &cetak_log_rows,
+                                        170.0,
+                                        ink,
+                                        ink,
+                                        Color32::WHITE,
+                                        Color32::from_rgb(244, 244, 244),
+                                        line,
+                                    );
 
                                     ui.add_space(14.0);
                                     ui.vertical_centered(|ui| {
@@ -1852,32 +1906,59 @@ impl App {
         }
     }
 
-    /// Hanya data yang benar-benar berasal dari akun CAS.
+    /// Hanya data yang benar-benar berasal dari akun CAS / lembar cetak MIS PENS.
     fn render_profil(&mut self, ui: &mut egui::Ui) {
         let Some((_, id)) = &self.pens_connection else {
             return;
         };
+        let nama = id.nama.as_deref().unwrap_or("");
+        let nrp = id.nrp.as_deref().unwrap_or("");
+        let (pembimbing, tempat_kp, tanggal_kp) = match &self.pens_biodata {
+            Some(bio) => (
+                bio.pembimbing.as_str(),
+                bio.tempat_kp.as_str(),
+                bio.periode_kp.as_str(),
+            ),
+            None => ("", "", ""),
+        };
+        let loading_bio = self.pens_biodata_rx.is_some();
+
         pop(ui, 0, self.umur, |ui| {
             theme::window_card(ui, "Profil Mahasiswa", Some("Dari MIS PENS"), |ui| {
-                egui::Grid::new("profil_grid")
-                    .num_columns(2)
-                    .spacing([18.0, 8.0])
-                    .show(ui, |ui| {
-                        for (label, value) in [
-                            ("Nama", &id.nama),
-                            ("NRP", &id.nrp),
-                            ("Program studi", &id.program_studi),
-                            ("Jurusan", &id.jurusan),
-                            ("Email", &id.email),
-                            ("Tahun akademik", &id.tahun_akademik),
-                            ("Semester", &id.semester),
-                        ] {
-                            if let Some(value) = value {
-                                info_row(ui, label, value);
-                            }
-                        }
-                    });
-                ui.add_space(8.0);
+                let rows = [
+                    ("Nama", nama),
+                    ("NRP", nrp),
+                    ("Pembimbing", pembimbing),
+                    ("Tempat KP", tempat_kp),
+                    ("Tanggal KP", tanggal_kp),
+                ];
+                render_bordered_kv_table(
+                    ui,
+                    "A. BIODATA MAHASISWA",
+                    &rows,
+                    160.0,
+                    theme::text(),
+                    theme::text(),
+                    theme::surface_top(),
+                    theme::surface_bottom(),
+                    theme::border_strong(),
+                );
+                ui.add_space(10.0);
+                if loading_bio {
+                    ui.label(
+                        RichText::new("Memuat data pembimbing, tempat KP, dan tanggal KP dari MIS PENS…")
+                            .size(11.5)
+                            .color(theme::muted()),
+                    );
+                } else if self.pens_biodata.is_none() {
+                    ui.label(
+                        RichText::new(
+                            "Data pembimbing, tempat KP, dan tanggal KP akan terisi otomatis setelah terdapat minimal 1 entri logbook yang memiliki lembar cetak.",
+                        )
+                        .size(11.5)
+                        .color(theme::dim()),
+                    );
+                }
                 ui.label(
                     RichText::new(crate::portal::LOGBOOK_ACADEMIC_CONTEXT)
                         .size(12.0)
@@ -1891,6 +1972,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_pens_connection(ui.ctx());
+        self.poll_pens_biodata(ui.ctx());
         self.poll_pens_submit(ui.ctx());
         self.poll_portal_file(ui.ctx());
         self.poll_file_picker(ui.ctx());
@@ -2008,10 +2090,114 @@ impl eframe::App for App {
     }
 }
 
-fn info_row(ui: &mut egui::Ui, label: &str, value: &str) {
-    ui.label(RichText::new(label).size(11.5).color(theme::dim()));
-    ui.label(RichText::new(value).size(13.0).color(theme::text()));
-    ui.end_row();
+pub(crate) fn render_bordered_kv_table(
+    ui: &mut egui::Ui,
+    title: &str,
+    rows: &[(&str, &str)],
+    label_width: f32,
+    text_color: Color32,
+    header_color: Color32,
+    bg_color: Color32,
+    header_bg: Color32,
+    border_color: Color32,
+) {
+    let total_width = ui.available_width().max(label_width + 180.0);
+    let border = Stroke::new(1.0, border_color);
+    let pad_x = 12.0;
+    let pad_y = 8.0;
+    let label_col_w = label_width.min((total_width * 0.38).max(110.0));
+    let colon_w = 14.0;
+    let value_col_w = (total_width - label_col_w).max(120.0);
+    let text_wrap_w = (value_col_w - pad_x * 2.0 - colon_w).max(40.0);
+    let label_wrap_w = (label_col_w - pad_x * 2.0).max(40.0);
+    let body_font = egui::FontId::proportional(12.5);
+    let hdr_font = egui::FontId::proportional(13.0);
+
+    let (hdr_h, row_layouts): (f32, Vec<(std::sync::Arc<egui::Galley>, std::sync::Arc<egui::Galley>, f32)>) =
+        ui.fonts_mut(|fonts| {
+            let hdr_galley = fonts.layout(
+                title.to_string(),
+                hdr_font.clone(),
+                header_color,
+                (total_width - pad_x * 2.0).max(60.0),
+            );
+            let hdr_h = hdr_galley.size().y + pad_y * 2.0;
+
+            let rows_out = rows
+                .iter()
+                .map(|(k, raw_v)| {
+                    let v = if raw_v.trim().is_empty() {
+                        "—"
+                    } else {
+                        raw_v.trim()
+                    };
+                    let kg = fonts.layout((*k).to_string(), body_font.clone(), text_color, label_wrap_w);
+                    let vg = fonts.layout(v.to_string(), body_font.clone(), text_color, text_wrap_w);
+                    let h = kg.size().y.max(vg.size().y) + pad_y * 2.0;
+                    (kg, vg, h)
+                })
+                .collect();
+            (hdr_h, rows_out)
+        });
+
+    let total_height = hdr_h + row_layouts.iter().map(|(_, _, h)| *h).sum::<f32>();
+    let (table_rect, _) = ui.allocate_exact_size(Vec2::new(total_width, total_height), egui::Sense::hover());
+    let painter = ui.painter_at(table_rect);
+
+    painter.rect_filled(table_rect, egui::CornerRadius::same(2), bg_color);
+
+    // Header row
+    let hdr_rect = egui::Rect::from_min_size(table_rect.min, Vec2::new(total_width, hdr_h));
+    painter.rect_filled(hdr_rect, egui::CornerRadius::same(0), header_bg);
+    {
+        let mut hdr_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(hdr_rect.shrink2(Vec2::new(pad_x, pad_y)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        hdr_ui.set_clip_rect(hdr_rect.intersect(ui.clip_rect()));
+        hdr_ui.label(RichText::new(title).size(13.0).strong().color(header_color));
+    }
+    painter.hline(hdr_rect.x_range(), hdr_rect.bottom(), border);
+
+    // Data rows
+    let div_x = table_rect.left() + label_col_w;
+    let mut y = hdr_rect.bottom();
+    for (idx, (kg, vg, row_h)) in row_layouts.into_iter().enumerate() {
+        let row_rect = egui::Rect::from_min_size(
+            egui::pos2(table_rect.left(), y),
+            Vec2::new(total_width, row_h),
+        );
+        painter.galley(
+            egui::pos2(row_rect.left() + pad_x, row_rect.top() + pad_y),
+            kg,
+            text_color,
+        );
+        painter.text(
+            egui::pos2(div_x + pad_x, row_rect.top() + pad_y),
+            egui::Align2::LEFT_TOP,
+            ":",
+            body_font.clone(),
+            text_color,
+        );
+        painter.galley(
+            egui::pos2(div_x + pad_x + colon_w, row_rect.top() + pad_y),
+            vg,
+            text_color,
+        );
+        painter.vline(div_x, row_rect.y_range(), border);
+        if idx + 1 < rows.len() {
+            painter.hline(row_rect.x_range(), row_rect.bottom(), border);
+        }
+        y += row_h;
+    }
+
+    painter.rect_stroke(
+        table_rect,
+        egui::CornerRadius::same(2),
+        border,
+        egui::StrokeKind::Inside,
+    );
 }
 
 /// Menit antara dua jam "H:MM"; `None` bila tidak terbaca atau terbalik.
@@ -2061,6 +2247,29 @@ fn render_ringkasan(
     });
 }
 
+fn compute_column_spans(total_width: f32, specs: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    // specs: (fixed_px_if_positive_else_0, flex_weight)
+    let fixed_sum: f32 = specs.iter().map(|(f, _)| *f).sum();
+    let flex_sum: f32 = specs.iter().map(|(_, w)| *w).sum();
+    let leftover = (total_width - fixed_sum).max(0.0);
+    let mut x = 0.0;
+    specs
+        .iter()
+        .map(|(fixed, weight)| {
+            let w = if *fixed > 0.0 {
+                *fixed
+            } else if flex_sum > 0.0 {
+                leftover * (*weight / flex_sum)
+            } else {
+                0.0
+            };
+            let span = (x, w);
+            x += w;
+            span
+        })
+        .collect()
+}
+
 fn render_portal_logbook_table(
     ui: &mut egui::Ui,
     entries: &[crate::portal::PortalLogbookEntry],
@@ -2070,210 +2279,380 @@ fn render_portal_logbook_table(
     if entries.is_empty() {
         ui.label(
             RichText::new("Tidak ada entry logbook PENS yang cocok.")
-                .size(13.5)
+                .size(13.0)
                 .color(theme::dim()),
         );
         return None;
     }
 
     let mut action = None;
-    let gap = 8.0;
-    let min_table_width = 960.0_f32;
-    let table_width = ui.available_width().max(min_table_width);
-    let widths = proportional_widths(
-        table_width,
-        gap,
-        &[0.04, 0.11, 0.10, 0.28, 0.13, 0.09, 0.08, 0.08, 0.09],
-    );
-    egui::ScrollArea::horizontal()
-        .id_salt("portal_logbook_scroll")
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-    egui::Grid::new("portal_logbook_grid")
-        .num_columns(9)
-        .spacing([gap, 12.0])
-        .show(ui, |ui| {
-            for (index, header) in [
-                "No",
-                "Tanggal",
-                "Jam",
-                "Kegiatan",
-                "Mata kuliah",
-                "File Progres",
-                "File Foto",
-                "Cetak",
-                "Hapus",
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                table_cell(ui, widths[index], header, 11.5, theme::muted(), true);
-            }
-            ui.end_row();
+    let min_table_width = 860.0_f32;
+    let available = ui.available_width();
+    let table_width = available.max(min_table_width);
+    let need_scroll = available + 1.0 < min_table_width;
 
-            for (index, entry) in entries.iter().enumerate() {
-                let baris = ui.available_rect_before_wrap();
-                ui.painter().hline(
-                    baris.left()..=baris.left() + table_width,
-                    baris.top() - 6.0,
-                    Stroke::new(0.5, theme::shade(0x23)),
-                );
-                let jam = match (entry.jam_mulai.as_deref(), entry.jam_selesai.as_deref()) {
-                    (Some(start), Some(end)) => format!("{start}–{end}"),
-                    (Some(start), None) => start.to_string(),
-                    (None, Some(end)) => end.to_string(),
-                    (None, None) => "—".to_string(),
-                };
-                let title = format!(
-                    "{} • {}",
-                    entry.tanggal.as_deref().unwrap_or("Logbook"),
-                    truncate_chars(entry.kegiatan.as_deref().unwrap_or("Entri"), 44)
-                );
-                table_cell(
-                    ui,
-                    widths[0],
-                    &format!("{}", index + 1),
-                    12.5,
-                    theme::dim(),
-                    false,
-                );
-                table_cell(
-                    ui,
-                    widths[1],
-                    entry.tanggal.as_deref().unwrap_or("—"),
-                    12.5,
-                    theme::text(),
-                    false,
-                );
-                table_cell(ui, widths[2], &jam, 13.5, theme::muted(), false);
-                table_cell(
-                    ui,
-                    widths[3],
-                    entry.kegiatan.as_deref().unwrap_or("—"),
-                    12.5,
-                    theme::text(),
-                    false,
-                );
-                table_cell(
-                    ui,
-                    widths[4],
-                    entry.mata_kuliah.as_deref().unwrap_or("—"),
-                    12.0,
-                    theme::muted(),
-                    false,
-                );
-                ui.allocate_ui_with_layout(
-                    Vec2::new(widths[5], 0.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        if let Some(url) = entry.file_progres.as_deref() {
-                            let is_loading = progres_loading_url == Some(url);
-                            let label = if is_loading { "Memuat…" } else { "Ambil" };
-                            if ui
-                                .add_enabled(!is_loading, egui::Button::new(label))
-                                .on_hover_text("Ambil file progres lewat sesi CAS tanpa membuka browser")
-                                .clicked()
-                            {
-                                action = Some(PortalTableAction::OpenProgres {
-                                    url: url.to_string(),
-                                    title: title.clone(),
-                                });
-                            }
-                        } else {
-                            ui.label(RichText::new("—").size(13.0).color(theme::muted()));
-                        }
-                    },
-                );
-                ui.allocate_ui_with_layout(
-                    Vec2::new(widths[6], 0.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        if let Some(url) = entry.file_foto.as_deref() {
-                            if ui
-                                .button("Lihat")
-                                .on_hover_text("Buka foto langsung di dalam aplikasi")
-                                .clicked()
-                            {
-                                action = Some(PortalTableAction::OpenFoto {
-                                    url: url.to_string(),
-                                    title: title.clone(),
-                                });
-                            }
-                        } else {
-                            ui.label(RichText::new("—").size(13.0).color(theme::muted()));
-                        }
-                    },
-                );
-                ui.allocate_ui_with_layout(
-                    Vec2::new(widths[7], 0.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        if let Some(url) = entry.cetak_url.as_deref() {
-                            let is_loading = progres_loading_url == Some(url);
-                            let label = if is_loading { "Memuat…" } else { "Cetak" };
-                            if ui
-                                .add_enabled(!is_loading && !action_busy, egui::Button::new(label))
-                                .on_hover_text(
-                                    "Simpan lembar cetak FM.BIMA.KP-03 HTML mandiri (logo inline)",
-                                )
-                                .clicked()
-                            {
-                                action = Some(PortalTableAction::OpenCetak {
-                                    url: url.to_string(),
-                                    portal_id: entry.portal_id.clone(),
-                                    title: title.clone(),
-                                });
-                            }
-                        } else {
-                            ui.label(RichText::new("—").size(13.0).color(theme::dim()));
-                        }
-                    },
-                );
-                ui.allocate_ui_with_layout(
-                    Vec2::new(widths[8], 0.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        if let (true, Some(portal_id)) =
-                            (entry.can_delete, entry.portal_id.as_deref())
-                        {
-                            if ui
-                                .add_enabled(!action_busy, egui::Button::new("Hapus"))
-                                .on_hover_text("Hapus entri logbook ini dari MIS PENS")
-                                .clicked()
-                            {
-                                action = Some(PortalTableAction::DeleteEntry {
-                                    portal_id: portal_id.to_string(),
-                                    delete_params: entry.delete_params.clone(),
-                                    title: title.clone(),
-                                });
-                            }
-                        } else {
-                            ui.label(RichText::new("—").size(13.0).color(theme::dim()))
-                                .on_hover_text("Terkunci / tidak dapat dihapus di server MIS PENS");
-                        }
-                    },
-                );
-                ui.end_row();
-            }
+    // Kolom fixed yang rapi + kolom Kegiatan & Mata kuliah fleksibel memenuhi sisa lebar.
+    let col_specs: [(f32, f32); 9] = [
+        (44.0, 0.0),  // No
+        (102.0, 0.0), // Tanggal
+        (108.0, 0.0), // Jam
+        (0.0, 3.0),   // Kegiatan (flex)
+        (0.0, 1.15),  // Mata kuliah (flex)
+        (82.0, 0.0),  // Progres
+        (82.0, 0.0),  // Foto
+        (82.0, 0.0),  // Cetak
+        (82.0, 0.0),  // Hapus
+    ];
+    let headers = [
+        ("No", egui::Align::Center),
+        ("Tanggal", egui::Align::Center),
+        ("Jam", egui::Align::Center),
+        ("Kegiatan", egui::Align::LEFT),
+        ("Mata kuliah", egui::Align::LEFT),
+        ("Progres", egui::Align::Center),
+        ("Foto", egui::Align::Center),
+        ("Cetak", egui::Align::Center),
+        ("Hapus", egui::Align::Center),
+    ];
+
+    let cell_pad_x = 10.0;
+    let row_pad_y = 12.0;
+    let header_h = 38.0;
+    let min_row_h = 48.0;
+    let btn_size = Vec2::new(62.0, 26.0);
+    let border = Stroke::new(1.0, theme::border());
+    let divider = Stroke::new(0.75, theme::border());
+    let body_font = egui::FontId::proportional(12.5);
+    let meta_font = egui::FontId::proportional(12.0);
+    let hdr_font = egui::FontId::proportional(11.5);
+
+    let mut draw_table = |ui: &mut egui::Ui| {
+        let spans = compute_column_spans(table_width, &col_specs);
+        let kegiatan_wrap_w = (spans[3].1 - cell_pad_x * 2.0).max(60.0);
+        let matkul_wrap_w = (spans[4].1 - cell_pad_x * 2.0).max(60.0);
+
+        struct MeasuredRow {
+            jam: String,
+            title: String,
+            kegiatan_g: std::sync::Arc<egui::Galley>,
+            matkul_g: std::sync::Arc<egui::Galley>,
+            height: f32,
+        }
+
+        let measured: Vec<MeasuredRow> = ui.fonts_mut(|fonts| {
+            entries
+                .iter()
+                .map(|entry| {
+                    let jam = match (entry.jam_mulai.as_deref(), entry.jam_selesai.as_deref()) {
+                        (Some(start), Some(end)) => format!("{start}–{end}"),
+                        (Some(start), None) => start.to_string(),
+                        (None, Some(end)) => end.to_string(),
+                        (None, None) => "—".to_string(),
+                    };
+                    let title = format!(
+                        "{} • {}",
+                        entry.tanggal.as_deref().unwrap_or("Logbook"),
+                        truncate_chars(entry.kegiatan.as_deref().unwrap_or("Entri"), 44)
+                    );
+                    let kegiatan_text = entry.kegiatan.as_deref().unwrap_or("—").to_string();
+                    let matkul_text = entry
+                        .mata_kuliah
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("—")
+                        .to_string();
+                    let kegiatan_g =
+                        fonts.layout(kegiatan_text, body_font.clone(), theme::text(), kegiatan_wrap_w);
+                    let matkul_g =
+                        fonts.layout(matkul_text, meta_font.clone(), theme::muted(), matkul_wrap_w);
+                    let content_h = kegiatan_g.size().y.max(matkul_g.size().y).max(btn_size.y);
+                    let height = (content_h + row_pad_y * 2.0).max(min_row_h);
+                    MeasuredRow {
+                        jam,
+                        title,
+                        kegiatan_g,
+                        matkul_g,
+                        height,
+                    }
+                })
+                .collect()
         });
-    });
-    action
-}
 
-fn proportional_widths(available: f32, gap: f32, ratios: &[f32]) -> Vec<f32> {
-    let content_width = (available - gap * (ratios.len().saturating_sub(1)) as f32).max(0.0);
-    ratios.iter().map(|ratio| content_width * ratio).collect()
-}
+        let total_h = header_h + measured.iter().map(|r| r.height).sum::<f32>();
+        let (table_rect, _) =
+            ui.allocate_exact_size(Vec2::new(table_width, total_h), egui::Sense::hover());
+        let painter = ui.painter_at(table_rect);
+        let radius = egui::CornerRadius::same(6);
+        painter.rect_filled(table_rect, radius, theme::surface_top());
 
-fn table_cell(ui: &mut egui::Ui, width: f32, text: &str, size: f32, color: Color32, strong: bool) {
-    let mut label = RichText::new(text).size(size).color(color);
-    if strong {
-        label = label.strong();
+        // Header
+        let hdr_rect = egui::Rect::from_min_size(table_rect.min, Vec2::new(table_width, header_h));
+        painter.rect_filled(
+            hdr_rect,
+            egui::CornerRadius {
+                nw: 6,
+                ne: 6,
+                sw: 0,
+                se: 0,
+            },
+            theme::surface_bottom(),
+        );
+        for (idx, (header, align)) in headers.into_iter().enumerate() {
+            let (dx, w) = spans[idx];
+            let x = match align {
+                egui::Align::Center => table_rect.left() + dx + w * 0.5,
+                egui::Align::Max => table_rect.left() + dx + w - cell_pad_x,
+                _ => table_rect.left() + dx + cell_pad_x,
+            };
+            let anchor = match align {
+                egui::Align::Center => egui::Align2::CENTER_CENTER,
+                egui::Align::Max => egui::Align2::RIGHT_CENTER,
+                _ => egui::Align2::LEFT_CENTER,
+            };
+            painter.text(
+                egui::pos2(x, hdr_rect.center().y),
+                anchor,
+                header,
+                hdr_font.clone(),
+                theme::muted(),
+            );
+        }
+        painter.hline(hdr_rect.x_range(), hdr_rect.bottom(), border);
+
+        // Rows
+        let mut y = hdr_rect.bottom();
+        for (index, (entry, row)) in entries.iter().zip(measured.into_iter()).enumerate() {
+            let row_rect = egui::Rect::from_min_size(
+                egui::pos2(table_rect.left(), y),
+                Vec2::new(table_width, row.height),
+            );
+            let row_bg = if index % 2 == 1 {
+                theme::surface_bottom()
+            } else {
+                theme::surface_top()
+            };
+            let row_radius = if index + 1 == entries.len() {
+                egui::CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: 6,
+                    se: 6,
+                }
+            } else {
+                egui::CornerRadius::ZERO
+            };
+            painter.rect_filled(row_rect, row_radius, row_bg);
+
+            // Col 0: No
+            painter.text(
+                egui::pos2(table_rect.left() + spans[0].0 + spans[0].1 * 0.5, row_rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                format!("{}", index + 1),
+                meta_font.clone(),
+                theme::dim(),
+            );
+            // Col 1: Tanggal
+            painter.text(
+                egui::pos2(table_rect.left() + spans[1].0 + spans[1].1 * 0.5, row_rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                entry.tanggal.as_deref().unwrap_or("—"),
+                meta_font.clone(),
+                theme::text(),
+            );
+            // Col 2: Jam
+            painter.text(
+                egui::pos2(table_rect.left() + spans[2].0 + spans[2].1 * 0.5, row_rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                row.jam,
+                meta_font.clone(),
+                theme::muted(),
+            );
+            // Col 3: Kegiatan (vertically centered multi-line)
+            let k_y = row_rect.center().y - row.kegiatan_g.size().y * 0.5;
+            painter.galley(
+                egui::pos2(table_rect.left() + spans[3].0 + cell_pad_x, k_y),
+                row.kegiatan_g,
+                theme::text(),
+            );
+            // Col 4: Mata kuliah (vertically centered multi-line)
+            let m_y = row_rect.center().y - row.matkul_g.size().y * 0.5;
+            painter.galley(
+                egui::pos2(table_rect.left() + spans[4].0 + cell_pad_x, m_y),
+                row.matkul_g,
+                theme::muted(),
+            );
+
+            // Helper to render centered action button or dash inside exact rect
+            let action_cell = |col_idx: usize,
+                                   ui: &mut egui::Ui,
+                                   render: &mut dyn FnMut(&mut egui::Ui)| {
+                let (dx, w) = spans[col_idx];
+                let cell_rect = egui::Rect::from_center_size(
+                    egui::pos2(table_rect.left() + dx + w * 0.5, row_rect.center().y),
+                    Vec2::new(btn_size.x, btn_size.y),
+                );
+                let mut cell_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(cell_rect)
+                        .layout(egui::Layout::centered_and_justified(
+                            egui::Direction::LeftToRight,
+                        )),
+                );
+                cell_ui.set_clip_rect(row_rect.intersect(ui.clip_rect()));
+                render(&mut cell_ui);
+            };
+
+            // Col 5: Progres
+            if let Some(url) = entry.file_progres.as_deref() {
+                let is_loading = progres_loading_url == Some(url);
+                let label = if is_loading { "…" } else { "Ambil" };
+                let title = row.title.clone();
+                let mut draw_btn = |ui: &mut egui::Ui| {
+                    if ui
+                        .add_enabled(
+                            !is_loading,
+                            egui::Button::new(RichText::new(label).size(11.5)).min_size(btn_size),
+                        )
+                        .on_hover_text("Ambil file progres lewat sesi CAS tanpa membuka browser")
+                        .clicked()
+                    {
+                        action = Some(PortalTableAction::OpenProgres {
+                            url: url.to_string(),
+                            title: title.clone(),
+                        });
+                    }
+                };
+                action_cell(5, ui, &mut draw_btn);
+            } else {
+                painter.text(
+                    egui::pos2(table_rect.left() + spans[5].0 + spans[5].1 * 0.5, row_rect.center().y),
+                    egui::Align2::CENTER_CENTER,
+                    "—",
+                    meta_font.clone(),
+                    theme::dim(),
+                );
+            }
+
+            // Col 6: Foto
+            if let Some(url) = entry.file_foto.as_deref() {
+                let title = row.title.clone();
+                let mut draw_btn = |ui: &mut egui::Ui| {
+                    if ui
+                        .add(egui::Button::new(RichText::new("Lihat").size(11.5)).min_size(btn_size))
+                        .on_hover_text("Buka foto langsung di dalam aplikasi")
+                        .clicked()
+                    {
+                        action = Some(PortalTableAction::OpenFoto {
+                            url: url.to_string(),
+                            title: title.clone(),
+                        });
+                    }
+                };
+                action_cell(6, ui, &mut draw_btn);
+            } else {
+                painter.text(
+                    egui::pos2(table_rect.left() + spans[6].0 + spans[6].1 * 0.5, row_rect.center().y),
+                    egui::Align2::CENTER_CENTER,
+                    "—",
+                    meta_font.clone(),
+                    theme::dim(),
+                );
+            }
+
+            // Col 7: Cetak
+            if let Some(url) = entry.cetak_url.as_deref() {
+                let is_loading = progres_loading_url == Some(url);
+                let label = if is_loading { "…" } else { "Cetak" };
+                let portal_id = entry.portal_id.clone();
+                let title = row.title.clone();
+                let mut draw_btn = |ui: &mut egui::Ui| {
+                    if ui
+                        .add_enabled(
+                            !is_loading && !action_busy,
+                            egui::Button::new(RichText::new(label).size(11.5)).min_size(btn_size),
+                        )
+                        .on_hover_text(
+                            "Simpan lembar cetak FM.BIMA.KP-03 HTML mandiri (logo inline)",
+                        )
+                        .clicked()
+                    {
+                        action = Some(PortalTableAction::OpenCetak {
+                            url: url.to_string(),
+                            portal_id: portal_id.clone(),
+                            title: title.clone(),
+                        });
+                    }
+                };
+                action_cell(7, ui, &mut draw_btn);
+            } else {
+                painter.text(
+                    egui::pos2(table_rect.left() + spans[7].0 + spans[7].1 * 0.5, row_rect.center().y),
+                    egui::Align2::CENTER_CENTER,
+                    "—",
+                    meta_font.clone(),
+                    theme::dim(),
+                );
+            }
+
+            // Col 8: Hapus
+            if let (true, Some(portal_id)) = (entry.can_delete, entry.portal_id.as_deref()) {
+                let del_params = entry.delete_params.clone();
+                let title = row.title.clone();
+                let mut draw_btn = |ui: &mut egui::Ui| {
+                    if ui
+                        .add_enabled(
+                            !action_busy,
+                            egui::Button::new(RichText::new("Hapus").size(11.5)).min_size(btn_size),
+                        )
+                        .on_hover_text("Hapus entri logbook ini dari MIS PENS")
+                        .clicked()
+                    {
+                        action = Some(PortalTableAction::DeleteEntry {
+                            portal_id: portal_id.to_string(),
+                            delete_params: del_params.clone(),
+                            title: title.clone(),
+                        });
+                    }
+                };
+                action_cell(8, ui, &mut draw_btn);
+            } else {
+                painter.text(
+                    egui::pos2(table_rect.left() + spans[8].0 + spans[8].1 * 0.5, row_rect.center().y),
+                    egui::Align2::CENTER_CENTER,
+                    "—",
+                    meta_font.clone(),
+                    theme::dim(),
+                );
+            }
+
+            if index + 1 < entries.len() {
+                painter.hline(row_rect.x_range(), row_rect.bottom(), divider);
+            }
+            y += row.height;
+        }
+
+        // Subtle vertical column dividers across the entire table height for crisp alignment
+        for (dx, _) in spans.iter().skip(1) {
+            painter.vline(
+                table_rect.left() + *dx,
+                table_rect.y_range(),
+                Stroke::new(0.5, theme::border()),
+            );
+        }
+
+        painter.rect_stroke(table_rect, radius, border, egui::StrokeKind::Inside);
+    };
+
+    if need_scroll {
+        egui::ScrollArea::horizontal()
+            .id_salt("portal_logbook_scroll")
+            .auto_shrink([false, true])
+            .show(ui, |ui| draw_table(ui));
+    } else {
+        draw_table(ui);
     }
-    ui.add_sized(
-        [width, 0.0],
-        egui::Label::new(label).wrap().halign(egui::Align::LEFT),
-    );
+
+    action
 }
 
 pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {

@@ -5,7 +5,7 @@ use crate::monitoring_types::{
 };
 use crate::theme;
 use crate::widgets::pop;
-use eframe::egui::{self, Color32, Margin, RichText, Vec2};
+use eframe::egui::{self, Margin, RichText, Vec2};
 use std::collections::BTreeSet;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
@@ -811,27 +811,35 @@ impl Monitor {
                                     egui::CollapsingHeader::new("Identitas mahasiswa").show(
                                         ui,
                                         |ui| {
-                                            ui.label(format!("Nama: {}", student.nama));
-                                            ui.label(format!("NRP: {}", student.nrp));
-                                            ui.label(format!(
-                                                "Tahun akademik: {}",
-                                                student
-                                                    .tahun_akademik
-                                                    .as_deref()
-                                                    .unwrap_or("—")
-                                            ));
-                                            ui.label(format!(
-                                                "Semester: {}",
-                                                student.semester.as_deref().unwrap_or("—")
-                                            ));
-                                            ui.label(format!(
-                                                "Terakhir sinkron: {}",
-                                                student
-                                                    .last_synced_at
-                                                    .as_deref()
-                                                    .unwrap_or("Belum pernah")
-                                            ));
-                                            ui.label(format!("Status: {sync_label}"));
+                                            let tahun = student
+                                                .tahun_akademik
+                                                .as_deref()
+                                                .unwrap_or("—");
+                                            let semester =
+                                                student.semester.as_deref().unwrap_or("—");
+                                            let synced = student
+                                                .last_synced_at
+                                                .as_deref()
+                                                .unwrap_or("Belum pernah");
+                                            let rows = [
+                                                ("Nama", student.nama.as_str()),
+                                                ("NRP", student.nrp.as_str()),
+                                                ("Tahun akademik", tahun),
+                                                ("Semester", semester),
+                                                ("Terakhir sinkron", synced),
+                                                ("Status", sync_label),
+                                            ];
+                                            crate::app::render_bordered_kv_table(
+                                                ui,
+                                                "A. BIODATA MAHASISWA",
+                                                &rows,
+                                                160.0,
+                                                theme::text(),
+                                                theme::text(),
+                                                theme::surface_top(),
+                                                theme::surface_bottom(),
+                                                theme::border_strong(),
+                                            );
                                         },
                                     );
                                 });
@@ -882,94 +890,241 @@ fn render_monitoring_logbook_table(
         return;
     }
 
-    let gap = 10.0;
+    let min_table_width = 760.0_f32;
     let available = ui.available_width();
-    let ratios = [0.04, 0.08, 0.12, 0.13, 0.33, 0.12, 0.09, 0.09];
-    let content_width = (available - gap * (ratios.len() - 1) as f32).max(0.0);
-    let widths: Vec<f32> = ratios.iter().map(|r| content_width * r).collect();
+    let table_width = available.max(min_table_width);
+    let need_scroll = available + 1.0 < min_table_width;
 
-    egui::Grid::new(("mon_logbook_grid", nrp))
-        .num_columns(8)
-        .spacing([gap, 10.0])
-        .show(ui, |ui| {
-            for (idx, header) in [
-                "No",
-                "Minggu",
-                "Tanggal",
-                "Jam",
-                "Kegiatan",
-                "Mata kuliah",
-                "File Progres",
-                "File Foto",
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                mon_cell(ui, widths[idx], header, 13.5, theme::muted(), true);
-            }
-            ui.end_row();
+    let col_specs: [(f32, f32); 8] = [
+        (44.0, 0.0),  // No
+        (68.0, 0.0),  // Minggu
+        (102.0, 0.0), // Tanggal
+        (108.0, 0.0), // Jam
+        (0.0, 3.0),   // Kegiatan (flex)
+        (0.0, 1.2),   // Mata kuliah (flex)
+        (74.0, 0.0),  // Progres
+        (70.0, 0.0),  // Foto
+    ];
+    let headers = [
+        ("No", egui::Align::Center),
+        ("Minggu", egui::Align::Center),
+        ("Tanggal", egui::Align::Center),
+        ("Jam", egui::Align::Center),
+        ("Kegiatan", egui::Align::LEFT),
+        ("Mata kuliah", egui::Align::LEFT),
+        ("Progres", egui::Align::Center),
+        ("Foto", egui::Align::Center),
+    ];
 
-            for (idx, entry) in entries.iter().enumerate() {
-                mon_cell(
-                    ui,
-                    widths[0],
-                    &format!("{}", idx + 1),
-                    13.0,
-                    theme::dim(),
-                    false,
-                );
-                mon_cell(
-                    ui,
-                    widths[1],
-                    &entry.minggu.to_string(),
-                    13.0,
-                    theme::muted(),
-                    false,
-                );
-                mon_cell(ui, widths[2], &entry.tanggal, 13.0, theme::text(), false);
-                mon_cell(
-                    ui,
-                    widths[3],
-                    &format!("{}–{}", entry.jam_mulai, entry.jam_selesai),
-                    13.0,
-                    theme::muted(),
-                    false,
-                );
-                mon_cell(ui, widths[4], &entry.kegiatan, 13.0, theme::text(), false);
-                let matkul = if entry.mata_kuliah.trim().is_empty() {
-                    "—"
+    let cell_pad_x = 10.0;
+    let row_pad_y = 12.0;
+    let header_h = 38.0;
+    let min_row_h = 44.0;
+    let border = egui::Stroke::new(1.0, theme::border());
+    let divider = egui::Stroke::new(0.75, theme::border());
+    let body_font = egui::FontId::proportional(12.5);
+    let meta_font = egui::FontId::proportional(12.0);
+    let hdr_font = egui::FontId::proportional(11.5);
+
+    let draw_table = |ui: &mut egui::Ui| {
+        let fixed_sum: f32 = col_specs.iter().map(|(f, _)| *f).sum();
+        let flex_sum: f32 = col_specs.iter().map(|(_, w)| *w).sum();
+        let leftover = (table_width - fixed_sum).max(0.0);
+        let mut x = 0.0;
+        let spans: Vec<(f32, f32)> = col_specs
+            .iter()
+            .map(|(fixed, weight)| {
+                let w = if *fixed > 0.0 {
+                    *fixed
                 } else {
-                    entry.mata_kuliah.as_str()
+                    leftover * (*weight / flex_sum)
                 };
-                mon_cell(ui, widths[5], matkul, 13.0, theme::muted(), false);
-                mon_cell(
-                    ui,
-                    widths[6],
-                    if entry.has_file_progres { "Ada" } else { "—" },
-                    12.5,
-                    theme::muted(),
-                    false,
-                );
-                mon_cell(
-                    ui,
-                    widths[7],
-                    if entry.has_file_foto { "Ada" } else { "—" },
-                    12.5,
-                    theme::muted(),
-                    false,
-                );
-                ui.end_row();
-            }
-        });
-}
+                let span = (x, w);
+                x += w;
+                span
+            })
+            .collect();
 
-fn mon_cell(ui: &mut egui::Ui, width: f32, text: &str, size: f32, color: Color32, strong: bool) {
-    let mut label = RichText::new(text).size(size).color(color);
-    if strong {
-        label = label.strong();
+        let kegiatan_wrap_w = (spans[4].1 - cell_pad_x * 2.0).max(60.0);
+        let matkul_wrap_w = (spans[5].1 - cell_pad_x * 2.0).max(60.0);
+
+        let measured: Vec<(std::sync::Arc<egui::Galley>, std::sync::Arc<egui::Galley>, f32)> = ui
+            .fonts_mut(|fonts| {
+                entries
+                    .iter()
+                    .map(|entry| {
+                        let matkul = if entry.mata_kuliah.trim().is_empty() {
+                            "—"
+                        } else {
+                            entry.mata_kuliah.as_str()
+                        };
+                        let kg = fonts.layout(
+                            entry.kegiatan.clone(),
+                            body_font.clone(),
+                            theme::text(),
+                            kegiatan_wrap_w,
+                        );
+                        let mg = fonts.layout(
+                            matkul.to_string(),
+                            meta_font.clone(),
+                            theme::muted(),
+                            matkul_wrap_w,
+                        );
+                        let h = (kg.size().y.max(mg.size().y) + row_pad_y * 2.0).max(min_row_h);
+                        (kg, mg, h)
+                    })
+                    .collect()
+            });
+
+        let total_h = header_h + measured.iter().map(|(_, _, h)| *h).sum::<f32>();
+        let (table_rect, _) =
+            ui.allocate_exact_size(Vec2::new(table_width, total_h), egui::Sense::hover());
+        let painter = ui.painter_at(table_rect);
+        let radius = egui::CornerRadius::same(6);
+        painter.rect_filled(table_rect, radius, theme::surface_top());
+
+        // Header
+        let hdr_rect = egui::Rect::from_min_size(table_rect.min, Vec2::new(table_width, header_h));
+        painter.rect_filled(
+            hdr_rect,
+            egui::CornerRadius {
+                nw: 6,
+                ne: 6,
+                sw: 0,
+                se: 0,
+            },
+            theme::surface_bottom(),
+        );
+        for (idx, (header, align)) in headers.into_iter().enumerate() {
+            let (dx, w) = spans[idx];
+            let (cx, anchor) = match align {
+                egui::Align::Center => (table_rect.left() + dx + w * 0.5, egui::Align2::CENTER_CENTER),
+                _ => (table_rect.left() + dx + cell_pad_x, egui::Align2::LEFT_CENTER),
+            };
+            painter.text(
+                egui::pos2(cx, hdr_rect.center().y),
+                anchor,
+                header,
+                hdr_font.clone(),
+                theme::muted(),
+            );
+        }
+        painter.hline(hdr_rect.x_range(), hdr_rect.bottom(), border);
+
+        // Rows
+        let mut y = hdr_rect.bottom();
+        for (idx, (entry, (kg, mg, row_h))) in entries.iter().zip(measured.into_iter()).enumerate() {
+            let row_rect = egui::Rect::from_min_size(
+                egui::pos2(table_rect.left(), y),
+                Vec2::new(table_width, row_h),
+            );
+            let row_bg = if idx % 2 == 1 {
+                theme::surface_bottom()
+            } else {
+                theme::surface_top()
+            };
+            let row_radius = if idx + 1 == entries.len() {
+                egui::CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: 6,
+                    se: 6,
+                }
+            } else {
+                egui::CornerRadius::ZERO
+            };
+            painter.rect_filled(row_rect, row_radius, row_bg);
+
+            painter.text(
+                egui::pos2(table_rect.left() + spans[0].0 + spans[0].1 * 0.5, row_rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                format!("{}", idx + 1),
+                meta_font.clone(),
+                theme::dim(),
+            );
+            painter.text(
+                egui::pos2(table_rect.left() + spans[1].0 + spans[1].1 * 0.5, row_rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                entry.minggu.to_string(),
+                meta_font.clone(),
+                theme::muted(),
+            );
+            painter.text(
+                egui::pos2(table_rect.left() + spans[2].0 + spans[2].1 * 0.5, row_rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                &entry.tanggal,
+                meta_font.clone(),
+                theme::text(),
+            );
+            painter.text(
+                egui::pos2(table_rect.left() + spans[3].0 + spans[3].1 * 0.5, row_rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                format!("{}–{}", entry.jam_mulai, entry.jam_selesai),
+                meta_font.clone(),
+                theme::muted(),
+            );
+            painter.galley(
+                egui::pos2(
+                    table_rect.left() + spans[4].0 + cell_pad_x,
+                    row_rect.center().y - kg.size().y * 0.5,
+                ),
+                kg,
+                theme::text(),
+            );
+            painter.galley(
+                egui::pos2(
+                    table_rect.left() + spans[5].0 + cell_pad_x,
+                    row_rect.center().y - mg.size().y * 0.5,
+                ),
+                mg,
+                theme::muted(),
+            );
+            painter.text(
+                egui::pos2(table_rect.left() + spans[6].0 + spans[6].1 * 0.5, row_rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                if entry.has_file_progres { "Ada" } else { "—" },
+                meta_font.clone(),
+                if entry.has_file_progres {
+                    theme::text()
+                } else {
+                    theme::dim()
+                },
+            );
+            painter.text(
+                egui::pos2(table_rect.left() + spans[7].0 + spans[7].1 * 0.5, row_rect.center().y),
+                egui::Align2::CENTER_CENTER,
+                if entry.has_file_foto { "Ada" } else { "—" },
+                meta_font.clone(),
+                if entry.has_file_foto {
+                    theme::text()
+                } else {
+                    theme::dim()
+                },
+            );
+
+            if idx + 1 < entries.len() {
+                painter.hline(row_rect.x_range(), row_rect.bottom(), divider);
+            }
+            y += row_h;
+        }
+
+        for (dx, _) in spans.iter().skip(1) {
+            painter.vline(
+                table_rect.left() + *dx,
+                table_rect.y_range(),
+                egui::Stroke::new(0.5, theme::border()),
+            );
+        }
+
+        painter.rect_stroke(table_rect, radius, border, egui::StrokeKind::Inside);
+    };
+
+    if need_scroll {
+        egui::ScrollArea::horizontal()
+            .id_salt(("mon_logbook_scroll", nrp))
+            .auto_shrink([false, true])
+            .show(ui, |ui| draw_table(ui));
+    } else {
+        draw_table(ui);
     }
-    ui.add_sized(
-        [width, 0.0],
-        egui::Label::new(label).wrap().halign(egui::Align::LEFT),
-    );
 }

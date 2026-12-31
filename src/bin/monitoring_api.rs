@@ -116,6 +116,24 @@ impl HttpResponse {
         }
     }
 
+    fn json_stable_etag<T: serde::Serialize>(
+        status: u16,
+        reason: &'static str,
+        payload: &T,
+    ) -> Self {
+        let mut resp = Self::json(status, reason, payload);
+        // Kecualikan `meta.generated_at` agar ETag tetap stabil lintas detik bila data tidak berubah.
+        if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&resp.body) {
+            if let Some(meta) = value.get_mut("meta").and_then(|m| m.as_object_mut()) {
+                meta.remove("generated_at");
+            }
+            if let Ok(canonical) = serde_json::to_vec(&value) {
+                resp.etag = Some(compute_etag(&canonical));
+            }
+        }
+        resp
+    }
+
     fn json_error(status: u16, reason: &'static str, code: &str, message: &str, retryable: bool) -> Self {
         Self::json(
             status,
@@ -1031,11 +1049,26 @@ fn parse_env_file_arg(args: &[String]) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+fn auto_detect_env_file() -> Option<PathBuf> {
+    ["mis.backend.env", "backend.env", ".env"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+}
+
 fn load_config() -> ServerConfig {
     let args: Vec<String> = env::args().collect();
     if let Some(env_path) = parse_env_file_arg(&args) {
         if let Err(err) = dotenvy::from_path(&env_path) {
             eprintln!("[WARN] Gagal memuat file env {}: {}", env_path.display(), err);
+        } else {
+            println!("[ENV] Memuat konfigurasi dari {}", env_path.display());
+        }
+    } else if let Some(env_path) = auto_detect_env_file() {
+        if let Err(err) = dotenvy::from_path(&env_path) {
+            eprintln!("[WARN] Gagal memuat file env {}: {}", env_path.display(), err);
+        } else {
+            println!("[ENV] Memuat konfigurasi dari {}", env_path.display());
         }
     } else {
         dotenvy::dotenv().ok();
@@ -1592,7 +1625,7 @@ fn handle_request(state: &AppState, req: &HttpRequest) -> HttpResponse {
                 &state.config.logbook_year,
                 &state.config.logbook_semester,
             ) {
-                Ok(overview) => apply_etag(req, HttpResponse::json(200, "OK", &overview)),
+                Ok(overview) => apply_etag(req, HttpResponse::json_stable_etag(200, "OK", &overview)),
                 Err(err) => {
                     eprintln!("[API] Overview error: {err}");
                     HttpResponse::json_error(
@@ -1620,7 +1653,11 @@ fn handle_request(state: &AppState, req: &HttpRequest) -> HttpResponse {
             ) {
                 (Ok(items), Ok(meta)) => apply_etag(
                     req,
-                    HttpResponse::json(200, "OK", &MonitoringAnnouncementsResponse { items, meta }),
+                    HttpResponse::json_stable_etag(
+                        200,
+                        "OK",
+                        &MonitoringAnnouncementsResponse { items, meta },
+                    ),
                 ),
                 (Err(err), _) | (_, Err(err)) => {
                     eprintln!("[API] Announcements error: {err}");
@@ -1688,7 +1725,9 @@ fn handle_request(state: &AppState, req: &HttpRequest) -> HttpResponse {
                     &state.config.logbook_year,
                     &state.config.logbook_semester,
                 ) {
-                    Ok(Some(payload)) => apply_etag(req, HttpResponse::json(200, "OK", &payload)),
+                    Ok(Some(payload)) => {
+                        apply_etag(req, HttpResponse::json_stable_etag(200, "OK", &payload))
+                    }
                     Ok(None) => HttpResponse::json_error(
                         404,
                         "Not Found",
