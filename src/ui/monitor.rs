@@ -1,4 +1,4 @@
-use crate::ui::widgets::pop;
+use crate::ui::widgets::{LAMA_POP, pegas_langkah, pop};
 use crate::ui::{chat, theme};
 use eframe::egui::{self, Margin, RichText, Vec2};
 use monitoringkpdotcom::announcements::{
@@ -102,6 +102,7 @@ pub struct Monitor {
     applied_filter: Option<(String, Option<u32>, String)>,
 
     lebar: f32,
+    laju: f32,
     /// 0 = tertutup
     target: f32,
     lebar_buka: f32,
@@ -156,6 +157,7 @@ impl Monitor {
             applied_filter: None,
 
             lebar: LEBAR_AWAL,
+            laju: 0.0,
             target: LEBAR_AWAL,
             lebar_buka: LEBAR_AWAL,
             seret: None,
@@ -351,11 +353,11 @@ impl Monitor {
         let now = ui.input(|i| i.time);
         let umur = (now - self.waktu_hapus).min(BATAS_URUNG);
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(100));
+            .request_repaint_after(std::time::Duration::from_millis(33));
 
         let jumlah = self.sampah.len();
         let mut urung = false;
-        pop(ui, 0, Some(umur as f32).filter(|u| *u < 0.7), |ui| {
+        pop(ui, 0, Some(umur as f32).filter(|u| *u < LAMA_POP), |ui| {
             let kotak = egui::Frame::new()
                 .fill(theme::surface_top())
                 .stroke(egui::Stroke::new(1.0, theme::border_strong()))
@@ -766,6 +768,10 @@ impl Monitor {
                         Ok(FetchOutcome::Updated { mut data, etag }) => {
                             // Defense-in-depth: selalu urutkan berdasarkan NRP menaik.
                             data.students.sort_by(|a, b| a.nrp.cmp(&b.nrp));
+                            // Data pertama tiba: kartu pop lagi
+                            if self.overview.is_none() {
+                                self.muncul = None;
+                            }
                             self.overview_etag = etag;
                             self.overview_error = None;
 
@@ -921,13 +927,9 @@ impl Monitor {
             self.target = self.lebar_buka.min(maks);
         }
         let dt = ui.input(|i| i.stable_dt).min(1.0 / 30.0);
-        let response = 1.0 - (-16.0 * dt).exp();
-        self.lebar += (self.target - self.lebar) * response;
-        if (self.target - self.lebar).abs() > 0.4 {
+        if pegas_langkah(&mut self.lebar, &mut self.laju, self.target, dt, (260.0, 17.0), 0.3) {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
-        } else {
-            self.lebar = self.target;
         }
     }
 
@@ -1000,12 +1002,7 @@ impl Monitor {
                             let geser = egui::vec2(k * k * 260.0, 0.0);
                             let mut balon = |ui: &mut egui::Ui| {
                                 ui.multiply_opacity(1.0 - k);
-                                if ui
-                                    .add_enabled_ui(boleh_hapus, |ui| {
-                                        chat::gelembung(ui, &p.isi, umur, i)
-                                    })
-                                    .inner
-                                {
+                                if chat::gelembung(ui, &p.isi, umur, i, boleh_hapus) {
                                     diklik = Some(i);
                                 }
                             };
@@ -1046,6 +1043,9 @@ impl Monitor {
     pub fn show(&mut self, ui: &mut egui::Ui, exit_label: &str) -> bool {
         self.ensure_loaded();
         self.poll(ui.ctx());
+        if self.muncul.is_none() {
+            self.muncul = Some(ui.input(|i| i.time));
+        }
 
         let mut keluar = false;
         let mut clicked_refresh = false;
@@ -1077,7 +1077,8 @@ impl Monitor {
                         "Muat ulang"
                     };
                     if ui
-                        .add_enabled(!refreshing, egui::Button::new(label))
+                        .add_enabled_ui(!refreshing, |ui| theme::secondary_button(ui, label))
+                        .inner
                         .clicked()
                     {
                         clicked_refresh = true;
@@ -1086,7 +1087,7 @@ impl Monitor {
 
                     let remaining = ui.available_width().max(80.0);
                     ui.allocate_ui_with_layout(
-                        Vec2::new(remaining, 28.0),
+                        Vec2::new(remaining, 40.0),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             egui::ScrollArea::horizontal()
@@ -1109,11 +1110,7 @@ impl Monitor {
                                             for student in &students_snapshot {
                                                 let selected = self.selected_nrp.as_deref()
                                                     == Some(student.nrp.as_str());
-                                                let resp = ui
-                                                    .selectable_label(
-                                                        selected,
-                                                        student.nama.as_str(),
-                                                    )
+                                                let resp = theme::pill_button(ui, &student.nama, selected)
                                                     .on_hover_text(format!("NRP {}", student.nrp));
                                                 if resp.clicked() && !selected {
                                                     newly_selected_nrp = Some(student.nrp.clone());
@@ -1222,7 +1219,7 @@ impl Monitor {
                                 let umur = self
                                     .muncul
                                     .map(|s| (ui.input(|i| i.time) - s) as f32)
-                                    .filter(|u| *u < 0.6);
+                                    .filter(|u| *u < LAMA_POP);
                                 if umur.is_some() {
                                     ui.ctx().request_repaint_after(
                                         std::time::Duration::from_millis(16),
@@ -1408,7 +1405,7 @@ impl Monitor {
                                                 {
                                                     apply_filter_now = true;
                                                 }
-                                                if ui.button("Filter").clicked() {
+                                                if theme::secondary_button(ui, "Filter").clicked() {
                                                     apply_filter_now = true;
                                                 }
                                             });
@@ -1552,7 +1549,8 @@ impl Monitor {
         let pegang_tab = self.seret.is_some() && self.seret_dari_tab;
         if pegang_tab || (self.target <= 0.0 && self.seret.is_none()) {
             let kanan = ui.ctx().content_rect().right();
-            let tab = chat::tab_pengumuman(ui, kanan - lebar, pusat.center().y);
+            let pantul = (-self.lebar).max(0.0) * 0.6;
+            let tab = chat::tab_pengumuman(ui, kanan - lebar, pusat.center().y, pantul);
             self.atur_seret(ui, &tab, true);
             if tab.clicked() {
                 self.target = self.lebar_buka;

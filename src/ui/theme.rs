@@ -3,6 +3,7 @@ use eframe::egui::{
     Stroke, StrokeKind, Vec2,
     epaint::{Mesh, Vertex},
 };
+use crate::ui::widgets::{membal, pegas_langkah};
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -330,24 +331,70 @@ pub fn stat_card(ui: &mut egui::Ui, label: &str, value: &str, subtitle: &str, ic
     });
 }
 
+/// Tombol yang membesar membal saat disentuh dan mengempis saat ditekan.
+fn tombol(
+    ui: &mut egui::Ui,
+    label: &str,
+    ukuran: f32,
+    (huruf, isi, garis): (Color32, Color32, Color32),
+    sudut: u8,
+    min: Vec2,
+) -> Response {
+    let tepi = ui.spacing().button_padding;
+    let teks = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        egui::FontId::proportional(ukuran),
+        huruf,
+    );
+    let (rect, resp) = ui.allocate_exact_size((teks.size() + tepi * 2.0).max(min), Sense::click());
+    let aktif = ui.is_enabled();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, aktif, label));
+
+    let naik = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("naik"), aktif && resp.hovered(), 0.2);
+    let tekan = ui.ctx().animate_bool_with_time(
+        resp.id.with("tekan"),
+        aktif && resp.is_pointer_button_down_on(),
+        0.08,
+    );
+    let skala = 1.0 + 0.05 * membal(naik) - 0.08 * tekan;
+    let badan = Rect::from_center_size(
+        rect.center() - Vec2::new(0.0, 1.5 * membal(naik)),
+        rect.size() * skala,
+    );
+    let garis = if resp.has_focus() {
+        text()
+    } else if naik > 0.0 {
+        border_strong()
+    } else {
+        garis
+    };
+    let painter = ui.painter();
+    painter.rect_filled(badan, sudut, isi);
+    painter.rect_stroke(badan, sudut, Stroke::new(1.0, garis), StrokeKind::Inside);
+    painter.galley(badan.center() - teks.size() * 0.5, teks, huruf);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 pub fn primary_button(ui: &mut egui::Ui, label: &str) -> Response {
-    let rich = RichText::new(label).size(13.0).strong().color(bg());
-    let btn = egui::Button::new(rich)
-        .fill(text())
-        .stroke(Stroke::new(1.0, text()))
-        .corner_radius(CornerRadius::same(CONTROL_RADIUS))
-        .min_size(Vec2::new(0.0, 32.0));
-    ui.add(btn)
+    let warna = (bg(), text(), text());
+    tombol(ui, label, 13.0, warna, CONTROL_RADIUS, Vec2::new(0.0, 32.0))
 }
 
 pub fn secondary_button(ui: &mut egui::Ui, label: &str) -> Response {
-    let rich = RichText::new(label).size(12.5).color(text());
-    let btn = egui::Button::new(rich)
-        .fill(surface_bottom())
-        .stroke(Stroke::new(1.0, border()))
-        .corner_radius(CornerRadius::same(CONTROL_RADIUS))
-        .min_size(Vec2::new(0.0, 30.0));
-    ui.add(btn)
+    let warna = (text(), surface_bottom(), border());
+    tombol(ui, label, 12.5, warna, CONTROL_RADIUS, Vec2::new(0.0, 30.0))
+}
+
+/// Tombol pil untuk tab halaman dan pilihan mahasiswa.
+pub fn pill_button(ui: &mut egui::Ui, label: &str, terpilih: bool) -> Response {
+    let warna = if terpilih {
+        (bg(), text(), text())
+    } else {
+        (text(), Color32::TRANSPARENT, Color32::TRANSPARENT)
+    };
+    tombol(ui, label, 13.5, warna, 99, Vec2::new(78.0, 34.0))
 }
 
 pub fn status_badge(ui: &mut egui::Ui, icon: &str, label: &str) {
@@ -404,7 +451,9 @@ pub fn theme_switch(ui: &mut egui::Ui) {
 
     let left = Pos2::new(rect.left() + 15.0, rect.center().y);
     let right = Pos2::new(rect.right() - 15.0, rect.center().y);
-    let knob = Pos2::new(left.x + (right.x - left.x) * t, left.y);
+    // Ancang-ancang lalu melewati sedikit, ke dua arah
+    let lentur = t - 0.12 * (t * 2.0 * PI).sin();
+    let knob = Pos2::new(left.x + (right.x - left.x) * lentur, left.y);
     painter.circle_filled(knob, 12.0, text());
 
     let sun = if is_light() { bg() } else { muted() };
@@ -461,6 +510,7 @@ const ZOOM_MAKS: f32 = 2.2;
 pub struct Zoom {
     target: f32,
     nilai: f32,
+    laju: f32,
     tersimpan: f32,
     diubah: f64,
 }
@@ -475,6 +525,7 @@ impl Zoom {
         Self {
             target,
             nilai: 0.0,
+            laju: 0.0,
             tersimpan: target,
             diubah: -10.0,
         }
@@ -518,11 +569,7 @@ impl Zoom {
         if self.nilai == 0.0 {
             self.nilai = tujuan;
         }
-        let response = 1.0 - (-14.0 * dt).exp();
-        self.nilai += (tujuan - self.nilai) * response;
-        if (tujuan - self.nilai).abs() < 0.002 {
-            self.nilai = tujuan;
-        } else {
+        if pegas_langkah(&mut self.nilai, &mut self.laju, tujuan, dt, (240.0, 22.0), 0.002) {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
         let pakai = if self.nilai == tujuan {

@@ -1,5 +1,5 @@
 use crate::ui::theme;
-use crate::ui::widgets::pop;
+use crate::ui::widgets::{LAMA_POP, membal, pop};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, RichText, Sense, Stroke, StrokeKind,
     Vec2, epaint::Shadow,
@@ -152,8 +152,8 @@ fn account_button(ui: &mut egui::Ui, idx: usize, email: &str, enabled: bool) -> 
         .ctx()
         .animate_bool_with_time(id.with("hov"), hovered, 0.14);
     let down_t = ui.ctx().animate_bool_with_time(id.with("dn"), down, 0.08);
-    let scale = 1.0 + 0.02 * hover_t - 0.035 * down_t;
-    let lift_y = -1.5 * hover_t + 2.0 * down_t;
+    let scale = 1.0 + 0.025 * membal(hover_t) - 0.04 * down_t;
+    let lift_y = -2.0 * membal(hover_t) + 2.0 * down_t;
 
     let draw_rect = egui::Rect::from_center_size(
         slot_rect.center() + Vec2::new(0.0, lift_y),
@@ -201,11 +201,11 @@ fn account_button(ui: &mut egui::Ui, idx: usize, email: &str, enabled: bool) -> 
 pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm, busy: bool) -> Option<LoginAction> {
     let mut result = None;
     let now = ui.input(|i| i.time);
-    let umur = Some((now - *form.muncul.get_or_insert(now)) as f32).filter(|u| *u < 0.6);
+    let umur = Some((now - *form.muncul.get_or_insert(now)) as f32).filter(|u| *u < LAMA_POP);
     let mode_umur = form
         .mode_muncul
         .map(|start| (now - start) as f32)
-        .filter(|u| *u < 0.6);
+        .filter(|u| *u < LAMA_POP);
     let section_umur = mode_umur.or(umur);
     if umur.is_some() || mode_umur.is_some() {
         ui.ctx()
@@ -220,7 +220,16 @@ pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm, busy: bool) -> Opti
             ui.set_max_width(340.0);
             pop(ui, 0, umur, |ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(80.0, 80.0), Sense::hover());
-                let badge = egui::Rect::from_center_size(rect.center(), Vec2::splat(60.0));
+                // Maskot mengambang: cukup 30 fps, berhenti saat jendela tidak aktif
+                let (waktu, fokus) = ui.input(|i| (i.time as f32, i.focused));
+                let badge = egui::Rect::from_center_size(
+                    rect.center() + Vec2::new(0.0, (waktu * 2.5).sin() * 5.0),
+                    Vec2::splat(60.0),
+                );
+                if fokus {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(33));
+                }
                 ui.painter().rect_filled(badge, 16, theme::text());
                 ui.painter().text(
                     badge.center(),
