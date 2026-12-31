@@ -1,26 +1,48 @@
-use crate::monitoring_api_client::{self, FetchOutcome};
-use crate::monitoring_types::{
-    MonitoringAnnouncement, MonitoringLogbookEntry, MonitoringOverviewResponse,
-    MonitoringPagination, MonitoringStudentSummary,
-};
-use crate::theme;
-use crate::widgets::pop;
+use crate::ui::widgets::pop;
+use crate::ui::{chat, theme};
 use eframe::egui::{self, Margin, RichText, Vec2};
+use monitoringkpdotcom::api::client::{self as monitoring_api_client, FetchOutcome};
+use monitoringkpdotcom::core::monitoring_types::{
+    MonitoringAnnouncement, MonitoringAttachmentKind, MonitoringLogbookEntry,
+    MonitoringOverviewResponse, MonitoringPagination, MonitoringStudentSummary,
+};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
+const PENGUMUMAN_PATH: &str = "data/pengumuman.json";
 const LEBAR_AWAL: f32 = 360.0;
 const LEBAR_MIN: f32 = 300.0;
 const LEBAR_MAKS: f32 = 560.0;
 const DEFAULT_LOGBOOK_LIMIT: usize = 200;
 
+#[derive(Serialize, Deserialize)]
+struct Pengumuman {
+    isi: String,
+}
+
 type OverviewResult = Result<FetchOutcome<MonitoringOverviewResponse>, String>;
 type LogbooksResult = (
     u64,
     String,
-    Result<crate::monitoring_types::MonitoringStudentLogbooksResponse, String>,
+    Result<monitoringkpdotcom::core::monitoring_types::MonitoringStudentLogbooksResponse, String>,
 );
+type AttachmentResult = (
+    String,
+    i64,
+    MonitoringAttachmentKind,
+    Result<monitoring_api_client::MonitoringAttachment, String>,
+);
+
+struct MonitoringFotoViewer {
+    nrp: String,
+    logbook_id: i64,
+    title: String,
+    loading: bool,
+    error: Option<String>,
+    texture: Option<egui::TextureHandle>,
+}
 
 pub struct Monitor {
     base_url: String,
@@ -36,6 +58,11 @@ pub struct Monitor {
     logbooks_rx: Option<Receiver<LogbooksResult>>,
     logbooks_error: Option<String>,
     logbooks_seq: u64,
+    attachment_rx: Option<Receiver<AttachmentResult>>,
+    attachment_loading: Option<(i64, MonitoringAttachmentKind)>,
+    attachment_error: Option<String>,
+    attachment_notice: Option<String>,
+    foto_viewer: Option<MonitoringFotoViewer>,
     filter_week: Option<u32>,
     search_query: String,
     applied_filter: Option<(String, Option<u32>, String)>,
@@ -48,10 +75,19 @@ pub struct Monitor {
     seret: Option<f32>,
     seret_dari_tab: bool,
     muncul: Option<f64>,
+    terkirim: Option<f64>,
+    draf: String,
+    pesan: Vec<Pengumuman>,
+    pengumuman_error: Option<String>,
+    dihapus: Option<(usize, f64)>,
 }
 
 impl Monitor {
     pub fn load() -> Self {
+        let pesan = std::fs::read_to_string(PENGUMUMAN_PATH)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
         Self {
             base_url: monitoring_api_client::configured_base_url(),
             overview: None,
@@ -66,6 +102,11 @@ impl Monitor {
             logbooks_rx: None,
             logbooks_error: None,
             logbooks_seq: 0,
+            attachment_rx: None,
+            attachment_loading: None,
+            attachment_error: None,
+            attachment_notice: None,
+            foto_viewer: None,
             filter_week: None,
             search_query: String::new(),
             applied_filter: None,
@@ -77,7 +118,39 @@ impl Monitor {
             seret: None,
             seret_dari_tab: false,
             muncul: None,
+            terkirim: None,
+            draf: String::new(),
+            pesan,
+            pengumuman_error: None,
+            dihapus: None,
         }
+    }
+
+    fn kirim(&mut self) {
+        if self.draf.trim().is_empty() {
+            return;
+        }
+        self.pesan.insert(
+            0,
+            Pengumuman {
+                isi: self.draf.trim().to_string(),
+            },
+        );
+        self.draf.clear();
+        if let Some((i, _)) = &mut self.dihapus {
+            *i += 1;
+        }
+        self.simpan();
+    }
+
+    fn simpan(&mut self) {
+        let saved = std::fs::create_dir_all("data").and_then(|_| {
+            std::fs::write(
+                PENGUMUMAN_PATH,
+                serde_json::to_string_pretty(&self.pesan).unwrap_or_default(),
+            )
+        });
+        self.pengumuman_error = saved.err().map(|e| format!("Pesan belum tersimpan: {e}"));
     }
 
     pub fn ensure_loaded(&mut self) {
@@ -148,7 +221,202 @@ impl Monitor {
         });
     }
 
+    fn start_attachment_fetch(
+        &mut self,
+        nrp: String,
+        logbook_id: i64,
+        kind: MonitoringAttachmentKind,
+        title: String,
+    ) {
+        if self.attachment_rx.is_some() {
+            return;
+        }
+        self.attachment_error = None;
+        self.attachment_notice = None;
+        self.attachment_loading = Some((logbook_id, kind));
+        if kind == MonitoringAttachmentKind::Foto {
+            self.foto_viewer = Some(MonitoringFotoViewer {
+                nrp: nrp.clone(),
+                logbook_id,
+                title: title.clone(),
+                loading: true,
+                error: None,
+                texture: None,
+            });
+        }
+
+        let base_url = self.base_url.clone();
+        let nrp_for_req = nrp.clone();
+        let (tx, rx) = mpsc::channel();
+        self.attachment_rx = Some(rx);
+        thread::spawn(move || {
+            let result = (|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|err| format!("Runtime jaringan gagal dibuat: {err}"))?;
+                runtime.block_on(monitoring_api_client::fetch_logbook_attachment(
+                    &base_url,
+                    &nrp_for_req,
+                    logbook_id,
+                    kind,
+                ))
+            })();
+            let _ = tx.send((nrp, logbook_id, kind, result));
+        });
+    }
+
+    fn poll_attachment(&mut self, ctx: &egui::Context) {
+        let Some(rx) = self.attachment_rx.as_ref() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok((_, logbook_id, kind, result)) => {
+                self.attachment_rx = None;
+                self.attachment_loading = None;
+                match (kind, result) {
+                    (MonitoringAttachmentKind::BukuKp, Ok(file)) => {
+                        let directory = std::path::Path::new("data/portal_files");
+                        if let Err(error) = std::fs::create_dir_all(directory) {
+                            self.attachment_error = Some(format!(
+                                "Gagal membuat folder penyimpanan lampiran: {error}"
+                            ));
+                            return;
+                        }
+                        let path = directory.join(format!("Buku_KP_{logbook_id}.pdf"));
+                        match std::fs::write(&path, file.bytes) {
+                            Ok(()) => {
+                                self.attachment_notice =
+                                    Some(format!("File Buku KP disimpan di {}.", path.display()));
+                            }
+                            Err(error) => {
+                                self.attachment_error = Some(format!(
+                                    "Gagal menyimpan file Buku KP ke {}: {error}",
+                                    path.display()
+                                ));
+                            }
+                        }
+                    }
+                    (MonitoringAttachmentKind::Foto, Ok(file)) => {
+                        let decoded = image::load_from_memory(&file.bytes)
+                            .map(|image| image.to_rgba8())
+                            .map_err(|error| format!("Gagal membaca gambar lampiran: {error}"));
+                        match decoded {
+                            Ok(image) => {
+                                let (width, height) = image.dimensions();
+                                let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                                    [width as usize, height as usize],
+                                    image.as_raw(),
+                                );
+                                if let Some(viewer) = self.foto_viewer.as_mut() {
+                                    viewer.texture = Some(ctx.load_texture(
+                                        "monitoring_logbook_foto",
+                                        color_image,
+                                        egui::TextureOptions::LINEAR,
+                                    ));
+                                    viewer.loading = false;
+                                    viewer.error = None;
+                                }
+                            }
+                            Err(error) => {
+                                if let Some(viewer) = self.foto_viewer.as_mut() {
+                                    viewer.loading = false;
+                                    viewer.error = Some(error);
+                                }
+                            }
+                        }
+                    }
+                    (MonitoringAttachmentKind::BukuKp, Err(error)) => {
+                        self.attachment_error = Some(error);
+                    }
+                    (MonitoringAttachmentKind::Foto, Err(error)) => {
+                        if let Some(viewer) = self.foto_viewer.as_mut() {
+                            viewer.loading = false;
+                            viewer.error = Some(error);
+                        }
+                    }
+                }
+            }
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.attachment_rx = None;
+                self.attachment_loading = None;
+                let error = "Proses pengambilan lampiran berhenti sebelum selesai.".to_string();
+                if let Some(viewer) = self.foto_viewer.as_mut() {
+                    viewer.loading = false;
+                    viewer.error = Some(error.clone());
+                }
+                self.attachment_error = Some(error);
+            }
+        }
+    }
+
+    fn render_foto_viewer(&mut self, ctx: &egui::Context) {
+        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.foto_viewer = None;
+            return;
+        }
+        let Some(viewer) = self.foto_viewer.as_mut() else {
+            return;
+        };
+
+        let mut keep_open = true;
+        let mut retry = None;
+        let size = ctx.content_rect().size();
+        egui::Window::new(format!("Foto Logbook — {}", viewer.title))
+            .open(&mut keep_open)
+            .collapsible(false)
+            .resizable(true)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .default_size(Vec2::new(
+                (size.x * 0.78).clamp(480.0, 900.0),
+                (size.y * 0.82).clamp(360.0, 720.0),
+            ))
+            .max_size(Vec2::new(size.x - 24.0, size.y - 24.0))
+            .show(ctx, |ui| {
+                if viewer.loading {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(40.0);
+                        ui.spinner();
+                        ui.label(RichText::new("Memuat foto…").color(theme::muted()));
+                        ui.add_space(40.0);
+                    });
+                } else if let Some(error) = &viewer.error {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(24.0);
+                        ui.label(RichText::new(format!("Gagal menampilkan foto: {error}")));
+                        if theme::secondary_button(ui, "Coba lagi").clicked() {
+                            retry =
+                                Some((viewer.nrp.clone(), viewer.logbook_id, viewer.title.clone()));
+                        }
+                        ui.add_space(24.0);
+                    });
+                } else if let Some(texture) = &viewer.texture {
+                    let native = texture.resolution_vec2();
+                    let available = ui.available_size();
+                    let scale = (available.x / native.x.max(1.0))
+                        .min(available.y / native.y.max(1.0))
+                        .min(1.0)
+                        .max(0.05);
+                    ui.centered_and_justified(|ui| {
+                        ui.add(
+                            egui::Image::from_texture(texture).fit_to_exact_size(native * scale),
+                        );
+                    });
+                }
+            });
+
+        if !keep_open {
+            self.foto_viewer = None;
+        } else if let Some((nrp, id, title)) = retry {
+            self.start_attachment_fetch(nrp, id, MonitoringAttachmentKind::Foto, title);
+        }
+    }
+
     pub fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_attachment(ctx);
         let mut overview_done = false;
         let mut fetch_selected_after_overview = false;
 
@@ -171,8 +439,7 @@ impl Monitor {
                                 .as_deref()
                                 .is_some_and(|nrp| data.students.iter().any(|s| s.nrp == nrp));
                             if !still_exists {
-                                self.selected_nrp =
-                                    data.students.first().map(|s| s.nrp.clone());
+                                self.selected_nrp = data.students.first().map(|s| s.nrp.clone());
                                 self.logbooks.clear();
                                 self.logbooks_pagination = None;
                                 self.applied_filter = None;
@@ -190,8 +457,9 @@ impl Monitor {
                 }
                 Err(TryRecvError::Disconnected) => {
                     overview_done = true;
-                    self.overview_error =
-                        Some("Proses pengambilan data Monitoring API berhenti tiba-tiba.".to_string());
+                    self.overview_error = Some(
+                        "Proses pengambilan data Monitoring API berhenti tiba-tiba.".to_string(),
+                    );
                 }
             }
         }
@@ -211,7 +479,8 @@ impl Monitor {
             match rx.try_recv() {
                 Ok((seq, nrp, result)) => {
                     logbooks_done = true;
-                    if seq == self.logbooks_seq && self.selected_nrp.as_deref() == Some(nrp.as_str())
+                    if seq == self.logbooks_seq
+                        && self.selected_nrp.as_deref() == Some(nrp.as_str())
                     {
                         match result {
                             Ok(payload) => {
@@ -230,8 +499,9 @@ impl Monitor {
                 }
                 Err(TryRecvError::Disconnected) => {
                     logbooks_done = true;
-                    self.logbooks_error =
-                        Some("Proses pengambilan logbook mahasiswa berhenti tiba-tiba.".to_string());
+                    self.logbooks_error = Some(
+                        "Proses pengambilan logbook mahasiswa berhenti tiba-tiba.".to_string(),
+                    );
                 }
             }
         }
@@ -248,18 +518,20 @@ impl Monitor {
     }
 
     pub fn daftar(&self, ui: &mut egui::Ui, maks: usize) {
+        if !self.pesan.is_empty() {
+            for p in self.pesan.iter().take(maks) {
+                ui.label(chat::berformat(&p.isi));
+                ui.separator();
+            }
+            return;
+        }
         let items = self.announcements();
         if items.is_empty() {
-            let msg = if self.overview_rx.is_some() {
-                "Memuat pengumuman…"
-            } else {
-                "Belum ada pengumuman."
-            };
-            ui.label(RichText::new(msg).color(theme::muted()));
+            ui.label(RichText::new("Belum ada pengumuman.").color(theme::muted()));
             return;
         }
         for p in items.iter().take(maks) {
-            ui.label(crate::chat::berformat(&p.isi));
+            ui.label(chat::berformat(&p.isi));
             ui.separator();
         }
     }
@@ -333,50 +605,94 @@ impl Monitor {
         }
     }
 
-    fn isi_laci(&self, ui: &mut egui::Ui) {
-        let items = self.announcements();
+    fn isi_laci(&mut self, ui: &mut egui::Ui) {
+        let server_items = self.announcements().to_vec();
+        let total = self.pesan.len() + server_items.len();
         ui.horizontal(|ui| {
             ui.label(RichText::new("Pengumuman").size(22.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    RichText::new(format!("{} pesan", items.len()))
+                    RichText::new(format!("{total} pesan"))
                         .size(12.0)
                         .color(theme::muted()),
                 );
             });
         });
         ui.add_space(4.0);
-        ui.label(
-            RichText::new("Mode baca saja (sumber terpusat)")
-                .size(11.5)
-                .color(theme::dim()),
-        );
         ui.separator();
         ui.add_space(8.0);
 
-        egui::ScrollArea::vertical()
-            .id_salt("mon_feed_readonly")
-            .auto_shrink([false, false])
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 14.0;
-                ui.add_space(4.0);
-                if items.is_empty() {
-                    let msg = if self.overview_rx.is_some() {
-                        "Memuat pengumuman…"
-                    } else {
-                        "Belum ada pengumuman."
-                    };
-                    ui.label(RichText::new(msg).color(theme::muted()));
-                } else {
-                    for p in items.iter().rev() {
-                        ui.scope(|ui| {
-                            crate::chat::gelembung_readonly(ui, &p.isi, None);
-                        });
-                    }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+            if chat::kotak_ketik(ui, &mut self.draf) {
+                let ada = !self.draf.trim().is_empty();
+                self.draf = self.draf.trim().to_string();
+                self.kirim();
+                if ada {
+                    self.terkirim = Some(ui.input(|i| i.time));
                 }
-                ui.add_space(4.0);
+            }
+            if let Some(e) = &self.pengumuman_error {
+                ui.label(e);
+            }
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("feed")
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 14.0;
+                        ui.add_space(4.0);
+                        if self.pesan.is_empty() && server_items.is_empty() {
+                            ui.label(RichText::new("Belum ada pengumuman.").color(theme::muted()));
+                        }
+                        for p in server_items.iter().rev() {
+                            ui.scope(|ui| {
+                                chat::gelembung_readonly(ui, &p.isi, None);
+                            });
+                        }
+                        let now = ui.input(|i| i.time);
+                        let mut diklik = None;
+                        for (i, p) in self.pesan.iter().enumerate().rev() {
+                            let umur = self.terkirim.filter(|_| i == 0).map(|s| (now - s) as f32);
+                            let k = self
+                                .dihapus
+                                .filter(|(n, _)| *n == i)
+                                .map_or(0.0, |(_, s)| ((now - s) as f32 / 0.28).min(1.0));
+                            let geser = egui::vec2(k * k * 260.0, 0.0);
+                            let mut balon = |ui: &mut egui::Ui| {
+                                ui.multiply_opacity(1.0 - k);
+                                if chat::gelembung(ui, &p.isi, umur, i) {
+                                    diklik = Some(i);
+                                }
+                            };
+                            if k > 0.0 {
+                                ui.with_visual_transform(
+                                    egui::emath::TSTransform::from_translation(geser),
+                                    balon,
+                                );
+                            } else {
+                                ui.scope(|ui| balon(ui));
+                            }
+                        }
+                        if let (None, Some(i)) = (self.dihapus, diklik) {
+                            self.dihapus = Some((i, now));
+                        }
+                        if let Some((i, mulai)) = self.dihapus {
+                            ui.ctx().request_repaint();
+                            if now - mulai >= 0.28 {
+                                if i < self.pesan.len() {
+                                    self.pesan.remove(i);
+                                    self.simpan();
+                                }
+                                self.dihapus = None;
+                                self.terkirim = None;
+                            }
+                        }
+                        ui.add_space(4.0);
+                    });
             });
+        });
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, exit_label: &str) -> bool {
@@ -446,7 +762,10 @@ impl Monitor {
                                                 let selected = self.selected_nrp.as_deref()
                                                     == Some(student.nrp.as_str());
                                                 let resp = ui
-                                                    .selectable_label(selected, student.nama.as_str())
+                                                    .selectable_label(
+                                                        selected,
+                                                        student.nama.as_str(),
+                                                    )
                                                     .on_hover_text(format!("NRP {}", student.nrp));
                                                 if resp.clicked() && !selected {
                                                     newly_selected_nrp = Some(student.nrp.clone());
@@ -535,6 +854,7 @@ impl Monitor {
         let mut retry_overview = false;
         let mut retry_logbooks = false;
         let mut apply_filter_now = false;
+        let mut attachment_action = None;
 
         let pusat = egui::CentralPanel::default()
             .frame(body)
@@ -656,13 +976,6 @@ impl Monitor {
                                     pop(&mut c[2], 2, umur, |ui| {
                                         theme::window_card(ui, "Status sync", None, |ui| {
                                             ui.label(RichText::new(sync_label).size(24.0).strong());
-                                            if let Some(ts) = &student.last_synced_at {
-                                                ui.label(
-                                                    RichText::new(ts)
-                                                        .size(11.0)
-                                                        .color(theme::dim()),
-                                                );
-                                            }
                                         });
                                     });
                                 });
@@ -780,7 +1093,23 @@ impl Monitor {
                                                     ui,
                                                     &student.nrp,
                                                     &self.logbooks,
+                                                    self.attachment_loading,
+                                                    &mut attachment_action,
                                                 );
+                                                if let Some(message) = &self.attachment_error {
+                                                    ui.label(
+                                                        RichText::new(message)
+                                                            .size(11.5)
+                                                            .color(theme::text()),
+                                                    );
+                                                }
+                                                if let Some(message) = &self.attachment_notice {
+                                                    ui.label(
+                                                        RichText::new(message)
+                                                            .size(11.5)
+                                                            .color(theme::muted()),
+                                                    );
+                                                }
                                                 if let Some(pg) = &self.logbooks_pagination {
                                                     if pg.has_more {
                                                         ui.add_space(6.0);
@@ -829,7 +1158,7 @@ impl Monitor {
                                                 ("Terakhir sinkron", synced),
                                                 ("Status", sync_label),
                                             ];
-                                            crate::app::render_bordered_kv_table(
+                                            crate::ui::app::tables::render_bordered_kv_table(
                                                 ui,
                                                 "A. BIODATA MAHASISWA",
                                                 &rows,
@@ -855,18 +1184,26 @@ impl Monitor {
         }
         if retry_logbooks || apply_filter_now {
             if let Some(nrp) = self.selected_nrp.clone() {
-                let desired = (nrp.clone(), self.filter_week, self.search_query.trim().to_string());
+                let desired = (
+                    nrp.clone(),
+                    self.filter_week,
+                    self.search_query.trim().to_string(),
+                );
                 if retry_logbooks || self.applied_filter.as_ref() != Some(&desired) {
                     self.start_logbooks_fetch(nrp, desired.1, desired.2);
                 }
             }
         }
+        if let Some((nrp, id, kind, title)) = attachment_action {
+            self.start_attachment_fetch(nrp, id, kind, title);
+        }
+        self.render_foto_viewer(ui.ctx());
 
         let pegang_tab = self.seret.is_some() && self.seret_dari_tab;
         if pegang_tab || (self.target <= 0.0 && self.seret.is_none()) {
             let kanan = ui.ctx().content_rect().right();
             let pantul = (-self.lebar).max(0.0) * 0.6;
-            let tab = crate::chat::tab_pengumuman(ui, kanan - lebar, pusat.center().y, pantul);
+            let tab = chat::tab_pengumuman(ui, kanan - lebar, pusat.center().y, pantul);
             self.atur_seret(ui, &tab, true);
             if tab.clicked() {
                 self.target = self.lebar_buka;
@@ -880,6 +1217,8 @@ fn render_monitoring_logbook_table(
     ui: &mut egui::Ui,
     nrp: &str,
     entries: &[MonitoringLogbookEntry],
+    loading: Option<(i64, MonitoringAttachmentKind)>,
+    attachment_action: &mut Option<(String, i64, MonitoringAttachmentKind, String)>,
 ) {
     if entries.is_empty() {
         ui.label(
@@ -902,7 +1241,7 @@ fn render_monitoring_logbook_table(
         (108.0, 0.0), // Jam
         (0.0, 3.0),   // Kegiatan (flex)
         (0.0, 1.2),   // Mata kuliah (flex)
-        (74.0, 0.0),  // Progres
+        (74.0, 0.0),  // Buku KP
         (70.0, 0.0),  // Foto
     ];
     let headers = [
@@ -912,7 +1251,7 @@ fn render_monitoring_logbook_table(
         ("Jam", egui::Align::Center),
         ("Kegiatan", egui::Align::LEFT),
         ("Mata kuliah", egui::Align::LEFT),
-        ("Progres", egui::Align::Center),
+        ("Buku KP", egui::Align::Center),
         ("Foto", egui::Align::Center),
     ];
 
@@ -926,7 +1265,7 @@ fn render_monitoring_logbook_table(
     let meta_font = egui::FontId::proportional(12.0);
     let hdr_font = egui::FontId::proportional(11.5);
 
-    let draw_table = |ui: &mut egui::Ui| {
+    let mut draw_table = |ui: &mut egui::Ui| {
         let fixed_sum: f32 = col_specs.iter().map(|(f, _)| *f).sum();
         let flex_sum: f32 = col_specs.iter().map(|(_, w)| *w).sum();
         let leftover = (table_width - fixed_sum).max(0.0);
@@ -948,33 +1287,36 @@ fn render_monitoring_logbook_table(
         let kegiatan_wrap_w = (spans[4].1 - cell_pad_x * 2.0).max(60.0);
         let matkul_wrap_w = (spans[5].1 - cell_pad_x * 2.0).max(60.0);
 
-        let measured: Vec<(std::sync::Arc<egui::Galley>, std::sync::Arc<egui::Galley>, f32)> = ui
-            .fonts_mut(|fonts| {
-                entries
-                    .iter()
-                    .map(|entry| {
-                        let matkul = if entry.mata_kuliah.trim().is_empty() {
-                            "—"
-                        } else {
-                            entry.mata_kuliah.as_str()
-                        };
-                        let kg = fonts.layout(
-                            entry.kegiatan.clone(),
-                            body_font.clone(),
-                            theme::text(),
-                            kegiatan_wrap_w,
-                        );
-                        let mg = fonts.layout(
-                            matkul.to_string(),
-                            meta_font.clone(),
-                            theme::muted(),
-                            matkul_wrap_w,
-                        );
-                        let h = (kg.size().y.max(mg.size().y) + row_pad_y * 2.0).max(min_row_h);
-                        (kg, mg, h)
-                    })
-                    .collect()
-            });
+        let measured: Vec<(
+            std::sync::Arc<egui::Galley>,
+            std::sync::Arc<egui::Galley>,
+            f32,
+        )> = ui.fonts_mut(|fonts| {
+            entries
+                .iter()
+                .map(|entry| {
+                    let matkul = if entry.mata_kuliah.trim().is_empty() {
+                        "—"
+                    } else {
+                        entry.mata_kuliah.as_str()
+                    };
+                    let kg = fonts.layout(
+                        entry.kegiatan.clone(),
+                        body_font.clone(),
+                        theme::text(),
+                        kegiatan_wrap_w,
+                    );
+                    let mg = fonts.layout(
+                        matkul.to_string(),
+                        meta_font.clone(),
+                        theme::muted(),
+                        matkul_wrap_w,
+                    );
+                    let h = (kg.size().y.max(mg.size().y) + row_pad_y * 2.0).max(min_row_h);
+                    (kg, mg, h)
+                })
+                .collect()
+        });
 
         let total_h = header_h + measured.iter().map(|(_, _, h)| *h).sum::<f32>();
         let (table_rect, _) =
@@ -998,8 +1340,14 @@ fn render_monitoring_logbook_table(
         for (idx, (header, align)) in headers.into_iter().enumerate() {
             let (dx, w) = spans[idx];
             let (cx, anchor) = match align {
-                egui::Align::Center => (table_rect.left() + dx + w * 0.5, egui::Align2::CENTER_CENTER),
-                _ => (table_rect.left() + dx + cell_pad_x, egui::Align2::LEFT_CENTER),
+                egui::Align::Center => (
+                    table_rect.left() + dx + w * 0.5,
+                    egui::Align2::CENTER_CENTER,
+                ),
+                _ => (
+                    table_rect.left() + dx + cell_pad_x,
+                    egui::Align2::LEFT_CENTER,
+                ),
             };
             painter.text(
                 egui::pos2(cx, hdr_rect.center().y),
@@ -1013,7 +1361,8 @@ fn render_monitoring_logbook_table(
 
         // Rows
         let mut y = hdr_rect.bottom();
-        for (idx, (entry, (kg, mg, row_h))) in entries.iter().zip(measured.into_iter()).enumerate() {
+        for (idx, (entry, (kg, mg, row_h))) in entries.iter().zip(measured.into_iter()).enumerate()
+        {
             let row_rect = egui::Rect::from_min_size(
                 egui::pos2(table_rect.left(), y),
                 Vec2::new(table_width, row_h),
@@ -1036,28 +1385,40 @@ fn render_monitoring_logbook_table(
             painter.rect_filled(row_rect, row_radius, row_bg);
 
             painter.text(
-                egui::pos2(table_rect.left() + spans[0].0 + spans[0].1 * 0.5, row_rect.center().y),
+                egui::pos2(
+                    table_rect.left() + spans[0].0 + spans[0].1 * 0.5,
+                    row_rect.center().y,
+                ),
                 egui::Align2::CENTER_CENTER,
                 format!("{}", idx + 1),
                 meta_font.clone(),
                 theme::dim(),
             );
             painter.text(
-                egui::pos2(table_rect.left() + spans[1].0 + spans[1].1 * 0.5, row_rect.center().y),
+                egui::pos2(
+                    table_rect.left() + spans[1].0 + spans[1].1 * 0.5,
+                    row_rect.center().y,
+                ),
                 egui::Align2::CENTER_CENTER,
                 entry.minggu.to_string(),
                 meta_font.clone(),
                 theme::muted(),
             );
             painter.text(
-                egui::pos2(table_rect.left() + spans[2].0 + spans[2].1 * 0.5, row_rect.center().y),
+                egui::pos2(
+                    table_rect.left() + spans[2].0 + spans[2].1 * 0.5,
+                    row_rect.center().y,
+                ),
                 egui::Align2::CENTER_CENTER,
                 &entry.tanggal,
                 meta_font.clone(),
                 theme::text(),
             );
             painter.text(
-                egui::pos2(table_rect.left() + spans[3].0 + spans[3].1 * 0.5, row_rect.center().y),
+                egui::pos2(
+                    table_rect.left() + spans[3].0 + spans[3].1 * 0.5,
+                    row_rect.center().y,
+                ),
                 egui::Align2::CENTER_CENTER,
                 format!("{}–{}", entry.jam_mulai, entry.jam_selesai),
                 meta_font.clone(),
@@ -1079,28 +1440,55 @@ fn render_monitoring_logbook_table(
                 mg,
                 theme::muted(),
             );
-            painter.text(
-                egui::pos2(table_rect.left() + spans[6].0 + spans[6].1 * 0.5, row_rect.center().y),
-                egui::Align2::CENTER_CENTER,
-                if entry.has_file_progres { "Ada" } else { "—" },
-                meta_font.clone(),
-                if entry.has_file_progres {
-                    theme::text()
+            let file_title = format!("Logbook Minggu {} — {}", entry.minggu, entry.tanggal);
+            for (col_idx, kind, has_file, label) in [
+                (
+                    6,
+                    MonitoringAttachmentKind::BukuKp,
+                    entry.has_file_progres,
+                    "Ambil",
+                ),
+                (
+                    7,
+                    MonitoringAttachmentKind::Foto,
+                    entry.has_file_foto,
+                    "Lihat",
+                ),
+            ] {
+                let center = egui::pos2(
+                    table_rect.left() + spans[col_idx].0 + spans[col_idx].1 * 0.5,
+                    row_rect.center().y,
+                );
+                if has_file {
+                    let is_loading = loading == Some((entry.id, kind));
+                    let busy = loading.is_some();
+                    let cell_rect = egui::Rect::from_center_size(center, Vec2::new(58.0, 26.0));
+                    let mut cell_ui =
+                        ui.new_child(egui::UiBuilder::new().max_rect(cell_rect).layout(
+                            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                        ));
+                    cell_ui.set_clip_rect(row_rect.intersect(ui.clip_rect()));
+                    if cell_ui
+                        .add_enabled(
+                            !busy,
+                            egui::Button::new(if is_loading { "…" } else { label })
+                                .min_size(Vec2::new(56.0, 24.0)),
+                        )
+                        .clicked()
+                    {
+                        *attachment_action =
+                            Some((nrp.to_string(), entry.id, kind, file_title.clone()));
+                    }
                 } else {
-                    theme::dim()
-                },
-            );
-            painter.text(
-                egui::pos2(table_rect.left() + spans[7].0 + spans[7].1 * 0.5, row_rect.center().y),
-                egui::Align2::CENTER_CENTER,
-                if entry.has_file_foto { "Ada" } else { "—" },
-                meta_font.clone(),
-                if entry.has_file_foto {
-                    theme::text()
-                } else {
-                    theme::dim()
-                },
-            );
+                    painter.text(
+                        center,
+                        egui::Align2::CENTER_CENTER,
+                        "—",
+                        meta_font.clone(),
+                        theme::dim(),
+                    );
+                }
+            }
 
             if idx + 1 < entries.len() {
                 painter.hline(row_rect.x_range(), row_rect.bottom(), divider);

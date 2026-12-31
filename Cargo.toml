@@ -31,4 +31,4 @@ opt-level = 3
 
 [[bin]]
 name = "pens_auth_probe"
-path = "src/scrap/main.rs"
+path = "src/bin/pens_auth_probe.rs"

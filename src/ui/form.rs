@@ -1,8 +1,8 @@
-use crate::models::{LogbookEntry, LogbookStatus, LogbookSyncStatus};
-use crate::portal::PortalCourseOption;
-use crate::theme;
-use crate::validation::validate_logbook;
-use crate::widgets::{self, Tanggal};
+use crate::ui::theme;
+use crate::ui::widgets::{self, Tanggal};
+use monitoringkpdotcom::core::models::{LogbookEntry, LogbookStatus, LogbookSyncStatus};
+use monitoringkpdotcom::core::validation::{MAX_KEGIATAN_CHARS, validate_logbook};
+use monitoringkpdotcom::portal::PortalCourseOption;
 use eframe::egui::{self, RichText};
 
 pub struct LogbookForm {
@@ -76,7 +76,7 @@ impl LogbookForm {
             egui::TextEdit::multiline(&mut self.kegiatan)
                 .hint_text("Hari ini ngapain saja? (Maks. 4000 karakter)")
                 .desired_rows(4)
-                .char_limit(crate::validation::MAX_KEGIATAN_CHARS)
+                .char_limit(MAX_KEGIATAN_CHARS)
                 .desired_width(f32::INFINITY),
         );
         ui.label(

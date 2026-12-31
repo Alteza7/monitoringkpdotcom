@@ -1,4 +1,4 @@
-use crate::monitoring_api_client;
+use crate::api::client as monitoring_api_client;
 use reqwest::Url;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -81,9 +81,9 @@ fn binary_is_fresh(bin_path: &Path) -> bool {
         return false;
     };
     let src_files = [
-        "src/bin/monitoring_api.rs",
-        "src/portal.rs",
-        "src/monitoring_types.rs",
+        "src/bin/monitoring_api/main.rs",
+        "src/portal/mod.rs",
+        "src/core/monitoring_types.rs",
         "Cargo.toml",
     ];
     match latest_mtime(&src_files) {

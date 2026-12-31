@@ -1,4 +1,4 @@
-use crate::models::{DocumentKind, LogbookEntry};
+use crate::core::models::{DocumentKind, LogbookEntry};
 
 pub const MAX_KEGIATAN_CHARS: usize = 4000;
 pub const MAX_PDF_BYTES: u64 = 1_048_576;
@@ -155,7 +155,7 @@ pub fn validate_document(kind: DocumentKind, file_name: &str, size_bytes: u64) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{LogbookStatus, LogbookSyncStatus, Role};
+    use crate::core::models::{LogbookStatus, LogbookSyncStatus, Role};
 
     fn sample_entry() -> LogbookEntry {
         LogbookEntry {

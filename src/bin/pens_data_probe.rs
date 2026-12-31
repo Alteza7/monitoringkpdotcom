@@ -1,7 +1,4 @@
-#[path = "../portal.rs"]
-mod portal;
-
-use portal::{PortalError, fetch_logbook_entries, fetch_student_identity};
+use monitoringkpdotcom::portal::{self, PortalError, fetch_logbook_entries, fetch_student_identity};
 use std::process::ExitCode;
 
 fn masked_nrp(nrp: Option<&str>) -> String {

@@ -1,4 +1,4 @@
-use crate::models::{LogbookEntry, LogbookStatus, LogbookSyncStatus};
+use crate::core::models::{LogbookEntry, LogbookStatus, LogbookSyncStatus};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use rusqlite::{Connection, params};
@@ -375,7 +375,7 @@ impl LogbookDatabase {
 }
 
 fn validate_entry(entry: &LogbookEntry) -> Result<()> {
-    use crate::validation::{parse_hhmm, validate_logbook};
+    use crate::core::validation::{parse_hhmm, validate_logbook};
 
     let report = validate_logbook(entry);
     if !report.is_ok() {
@@ -450,7 +450,7 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<LogbookEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{LogbookStatus, LogbookSyncStatus};
+    use crate::core::models::{LogbookStatus, LogbookSyncStatus};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_db() -> (LogbookDatabase, PathBuf) {

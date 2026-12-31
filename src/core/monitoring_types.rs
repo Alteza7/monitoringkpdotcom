@@ -28,6 +28,12 @@ pub struct MonitoringLogbookEntry {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MonitoringAttachmentKind {
+    BukuKp,
+    Foto,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MonitoringRecentEntry {
     pub id: i64,
