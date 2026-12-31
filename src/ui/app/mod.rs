@@ -5,11 +5,12 @@ mod viewers;
 
 use crate::ui::{auth, auth::LoginForm, form::LogbookForm, monitor::Monitor, theme};
 use eframe::egui::{self, Margin};
+use monitoringkpdotcom::announcements::SheetResponse;
 use monitoringkpdotcom::core::models::{Role, Session};
 use monitoringkpdotcom::portal;
 use monitoringkpdotcom::storage::repository::MockRepository;
 use reqwest::Client;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, Sender};
 
 #[derive(serde::Deserialize)]
 struct ProfilFile {
@@ -232,10 +233,21 @@ pub struct App {
 }
 
 impl App {
-    pub fn new() -> Self {
+    pub fn new(
+        pengumuman_tx: Sender<SheetResponse>,
+        pengumuman_rx: Receiver<SheetResponse>,
+    ) -> Self {
+        Self::new_with_pengumuman_pending(pengumuman_tx, pengumuman_rx, 1)
+    }
+
+    fn new_with_pengumuman_pending(
+        pengumuman_tx: Sender<SheetResponse>,
+        pengumuman_rx: Receiver<SheetResponse>,
+        pengumuman_pending: usize,
+    ) -> Self {
         Self {
             repo: None,
-            monitor: Monitor::load(),
+            monitor: Monitor::load(pengumuman_tx, pengumuman_rx, pengumuman_pending),
             session: Session::guest(),
             logged_in: false,
             login: LoginForm::default(),
@@ -277,7 +289,10 @@ impl App {
     pub(super) fn logout(&mut self) {
         let zoom = std::mem::replace(&mut self.zoom, theme::Zoom::load());
         let frame_awal = self.frame_awal;
-        *self = Self::new();
+        let (pengumuman_tx, pengumuman_rx, pengumuman_pending) =
+            self.monitor.take_pengumuman_channel();
+        *self =
+            Self::new_with_pengumuman_pending(pengumuman_tx, pengumuman_rx, pengumuman_pending);
         self.zoom = zoom;
         self.frame_awal = frame_awal;
     }
