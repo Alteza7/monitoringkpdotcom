@@ -16,10 +16,21 @@ const LEBAR_AWAL: f32 = 360.0;
 const LEBAR_MIN: f32 = 300.0;
 const LEBAR_MAKS: f32 = 560.0;
 const DEFAULT_LOGBOOK_LIMIT: usize = 200;
+const BATAS_URUNG: f64 = 5.0;
 
 #[derive(Serialize, Deserialize)]
 struct Pengumuman {
     isi: String,
+}
+
+fn pulihkan_pesan(
+    pesan: &mut Vec<Pengumuman>,
+    sampah: &mut Vec<(usize, Pengumuman)>,
+) -> Option<usize> {
+    let (index, terhapus) = sampah.pop()?;
+    let index = index.min(pesan.len());
+    pesan.insert(index, terhapus);
+    Some(index)
 }
 
 type OverviewResult = Result<FetchOutcome<MonitoringOverviewResponse>, String>;
@@ -75,11 +86,13 @@ pub struct Monitor {
     seret: Option<f32>,
     seret_dari_tab: bool,
     muncul: Option<f64>,
-    terkirim: Option<f64>,
+    terkirim: Option<(usize, f64)>,
     draf: String,
     pesan: Vec<Pengumuman>,
     pengumuman_error: Option<String>,
     dihapus: Option<(usize, f64)>,
+    sampah: Vec<(usize, Pengumuman)>,
+    waktu_hapus: f64,
 }
 
 impl Monitor {
@@ -123,6 +136,8 @@ impl Monitor {
             pesan,
             pengumuman_error: None,
             dihapus: None,
+            sampah: Vec::new(),
+            waktu_hapus: 0.0,
         }
     }
 
@@ -140,7 +155,67 @@ impl Monitor {
         if let Some((i, _)) = &mut self.dihapus {
             *i += 1;
         }
+        for (i, _) in &mut self.sampah {
+            *i += 1;
+        }
         self.simpan();
+    }
+
+    fn bar_urungkan(&mut self, ui: &mut egui::Ui) {
+        if self.sampah.is_empty() {
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        let umur = now - self.waktu_hapus;
+        if umur >= BATAS_URUNG {
+            self.sampah.clear();
+            return;
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(33));
+
+        let jumlah = self.sampah.len();
+        let mut urung = false;
+        pop(ui, 0, Some(umur as f32).filter(|u| *u < 0.7), |ui| {
+            let kotak = egui::Frame::new()
+                .fill(theme::surface_top())
+                .stroke(egui::Stroke::new(1.0, theme::border_strong()))
+                .corner_radius(16)
+                .inner_margin(Margin::symmetric(14, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let teks = if jumlah > 1 {
+                            format!("{jumlah} pengumuman dihapus")
+                        } else {
+                            "Pengumuman dihapus".to_string()
+                        };
+                        ui.label(RichText::new(teks).size(13.0).color(theme::muted()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            urung = theme::secondary_button(ui, "Urungkan").clicked()
+                        });
+                    });
+                })
+                .response
+                .rect;
+            let sisa = (1.0 - umur / BATAS_URUNG) as f32;
+            let kiri = kotak.left() + 16.0;
+            ui.painter().hline(
+                kiri..=kiri + (kotak.width() - 32.0) * sisa,
+                kotak.bottom() - 2.0,
+                egui::Stroke::new(2.0, theme::muted()),
+            );
+        });
+        ui.add_space(8.0);
+
+        if urung {
+            if let Some(index) = pulihkan_pesan(&mut self.pesan, &mut self.sampah) {
+                self.terkirim = Some((index, now));
+                self.dihapus = None;
+                self.waktu_hapus = now;
+                self.simpan();
+                ui.ctx().request_repaint();
+            }
+        }
     }
 
     fn simpan(&mut self) {
@@ -622,13 +697,15 @@ impl Monitor {
         ui.separator();
         ui.add_space(8.0);
 
+        self.bar_urungkan(ui);
+
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
             if chat::kotak_ketik(ui, &mut self.draf) {
                 let ada = !self.draf.trim().is_empty();
                 self.draf = self.draf.trim().to_string();
                 self.kirim();
                 if ada {
-                    self.terkirim = Some(ui.input(|i| i.time));
+                    self.terkirim = Some((0, ui.input(|i| i.time)));
                 }
             }
             if let Some(e) = &self.pengumuman_error {
@@ -654,7 +731,10 @@ impl Monitor {
                         let now = ui.input(|i| i.time);
                         let mut diklik = None;
                         for (i, p) in self.pesan.iter().enumerate().rev() {
-                            let umur = self.terkirim.filter(|_| i == 0).map(|s| (now - s) as f32);
+                            let umur = self
+                                .terkirim
+                                .filter(|(index, _)| *index == i)
+                                .map(|(_, sent_at)| (now - sent_at) as f32);
                             let k = self
                                 .dihapus
                                 .filter(|(n, _)| *n == i)
@@ -682,7 +762,9 @@ impl Monitor {
                             ui.ctx().request_repaint();
                             if now - mulai >= 0.28 {
                                 if i < self.pesan.len() {
-                                    self.pesan.remove(i);
+                                    let pesan = self.pesan.remove(i);
+                                    self.sampah.push((i, pesan));
+                                    self.waktu_hapus = now;
                                     self.simpan();
                                 }
                                 self.dihapus = None;
@@ -1514,5 +1596,43 @@ fn render_monitoring_logbook_table(
             .show(ui, |ui| draw_table(ui));
     } else {
         draw_table(ui);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn undo_restores_latest_deleted_message_in_order() {
+        let mut messages = vec![Pengumuman {
+            isi: "pesan baru".to_string(),
+        }];
+        let mut sampah = vec![
+            (
+                1,
+                Pengumuman {
+                    isi: "pesan lama".to_string(),
+                },
+            ),
+            (
+                1,
+                Pengumuman {
+                    isi: "pesan terbaru".to_string(),
+                },
+            ),
+        ];
+
+        assert_eq!(pulihkan_pesan(&mut messages, &mut sampah), Some(1));
+        assert_eq!(messages[1].isi, "pesan terbaru");
+        assert_eq!(pulihkan_pesan(&mut messages, &mut sampah), Some(1));
+        assert_eq!(
+            messages
+                .iter()
+                .map(|message| message.isi.as_str())
+                .collect::<Vec<_>>(),
+            vec!["pesan baru", "pesan lama", "pesan terbaru"]
+        );
+        assert!(sampah.is_empty());
     }
 }
