@@ -103,6 +103,17 @@ impl HttpResponse {
             body: Vec::new(),
         }
     }
+
+    fn binary(body: Vec<u8>) -> Self {
+        Self {
+            status: 200,
+            reason: "OK",
+            content_type: "application/octet-stream",
+            etag: None,
+            allow: None,
+            body,
+        }
+    }
 }
 
 fn compute_etag(body: &[u8]) -> String {
@@ -228,6 +239,94 @@ fn apply_etag(req: &HttpRequest, resp: HttpResponse) -> HttpResponse {
     resp
 }
 
+fn get_logbook_attachment(
+    state: &AppState,
+    nrp: &str,
+    logbook_id: i64,
+    kind: &str,
+) -> HttpResponse {
+    let attachment = match state.db.logbook_attachment(nrp, logbook_id, kind) {
+        Ok(Some(attachment)) => attachment,
+        Ok(None) => {
+            return HttpResponse::json_error(
+                404,
+                "Not Found",
+                "ATTACHMENT_NOT_FOUND",
+                "Lampiran belum tersedia di database terpusat. Jalankan sinkronisasi ulang di server untuk memperbarui data.",
+                false,
+            );
+        }
+        Err(err) => {
+            eprintln!("[API] Lampiran logbook error: {err}");
+            return HttpResponse::json_error(
+                500,
+                "Internal Server Error",
+                "INTERNAL",
+                "Gagal membaca data lampiran logbook.",
+                true,
+            );
+        }
+    };
+    let (url, account_index) = attachment;
+    let Some(account) = state
+        .config
+        .accounts
+        .iter()
+        .find(|account| account.index == account_index)
+    else {
+        return HttpResponse::json_error(
+            503,
+            "Service Unavailable",
+            "ACCOUNT_UNAVAILABLE",
+            "Akun sinkronisasi untuk mahasiswa ini tidak tersedia di server.",
+            true,
+        );
+    };
+    let email = account.email.clone();
+    let password = account.password.clone();
+    let result = (|| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|err| format!("Runtime jaringan gagal dibuat: {err}"))?;
+        runtime.block_on(async move {
+            let client = monitoringkpdotcom::portal::authenticate_pens(&email, &password)
+                .await
+                .map_err(|err| {
+                    format!("Gagal membuka sesi PENS untuk mengambil lampiran: {err}")
+                })?;
+            match kind {
+                "buku-kp" => {
+                    match monitoringkpdotcom::portal::fetch_portal_progres(&client, &url)
+                        .await
+                        .map_err(|err| format!("Gagal mengambil file Buku KP: {err}"))?
+                    {
+                        monitoringkpdotcom::portal::PortalProgresFile::Empty => {
+                            Err("File Buku KP belum tersedia.".to_string())
+                        }
+                        monitoringkpdotcom::portal::PortalProgresFile::File { bytes, .. } => {
+                            Ok(bytes)
+                        }
+                    }
+                }
+                "foto" => monitoringkpdotcom::portal::fetch_portal_foto(&client, &url)
+                    .await
+                    .map(|foto| foto.bytes)
+                    .map_err(|err| format!("Gagal mengambil foto logbook: {err}")),
+                _ => Err("Jenis lampiran tidak valid.".to_string()),
+            }
+        })
+    })();
+
+    match result {
+        Ok(bytes) => HttpResponse::binary(bytes),
+        Err(err) => {
+            eprintln!("[API] Pengambilan lampiran NRP {nrp} gagal: {err}");
+            HttpResponse::json_error(502, "Bad Gateway", "ATTACHMENT_FETCH_FAILED", &err, true)
+        }
+    }
+}
+
 pub fn handle_request(state: &AppState, req: &HttpRequest) -> HttpResponse {
     let is_head = req.method == "HEAD";
     let method = if is_head { "GET" } else { req.method.as_str() };
@@ -316,6 +415,48 @@ pub fn handle_request(state: &AppState, req: &HttpRequest) -> HttpResponse {
                         "Gagal memuat pengumuman.",
                         true,
                     )
+                }
+            }
+        }
+        ("GET", p)
+            if p.starts_with("/api/v1/monitoring/students/") && p.ends_with("/attachments") =>
+        {
+            let parts: Vec<&str> = p.split('/').collect();
+            if parts.len() != 9
+                || parts[1..4] != ["api", "v1", "monitoring"]
+                || parts[4] != "students"
+                || parts[6] != "logbooks"
+                || parts[8] != "attachments"
+            {
+                HttpResponse::json_error(
+                    404,
+                    "Not Found",
+                    "NOT_FOUND",
+                    "Endpoint lampiran tidak ditemukan.",
+                    false,
+                )
+            } else {
+                let nrp = parts[5];
+                let id = parts[7].parse::<i64>().ok();
+                let kind = req.query.get("kind").map(String::as_str).unwrap_or("");
+                if !is_valid_nrp(nrp) || id.is_none() || id.is_some_and(|id| id <= 0) {
+                    HttpResponse::json_error(
+                        400,
+                        "Bad Request",
+                        "INVALID_ATTACHMENT",
+                        "Parameter lampiran tidak valid.",
+                        false,
+                    )
+                } else if !matches!(kind, "buku-kp" | "foto") {
+                    HttpResponse::json_error(
+                        400,
+                        "Bad Request",
+                        "INVALID_ATTACHMENT_KIND",
+                        "Jenis lampiran harus buku-kp atau foto.",
+                        false,
+                    )
+                } else {
+                    get_logbook_attachment(state, nrp, id.unwrap(), kind)
                 }
             }
         }

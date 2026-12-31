@@ -26,6 +26,8 @@ pub struct PreparedLogbookRow {
     pub sesuai_kuliah: bool,
     pub has_file_progres: bool,
     pub has_file_foto: bool,
+    pub file_progres_url: Option<String>,
+    pub file_foto_url: Option<String>,
     pub tahun_akademik: String,
     pub semester: String,
 }
@@ -53,6 +55,7 @@ impl CentralDb {
                  semester TEXT,
                  last_synced_at TEXT,
                  last_full_sync_at TEXT,
+                 sync_account_index INTEGER,
                  sync_state TEXT NOT NULL DEFAULT 'pending',
                  sync_error TEXT,
                  updated_at TEXT NOT NULL
@@ -72,6 +75,8 @@ impl CentralDb {
                  sesuai_kuliah INTEGER NOT NULL DEFAULT 0,
                  has_file_progres INTEGER NOT NULL DEFAULT 0,
                  has_file_foto INTEGER NOT NULL DEFAULT 0,
+                 file_progres_url TEXT,
+                 file_foto_url TEXT,
                  tahun_akademik TEXT NOT NULL,
                  semester TEXT NOT NULL,
                  updated_at TEXT NOT NULL,
@@ -102,6 +107,15 @@ impl CentralDb {
              );",
         )?;
         db.ensure_student_column("last_full_sync_at", "TEXT")?;
+        db.ensure_student_column("sync_account_index", "INTEGER")?;
+        let added_progres_url = db.ensure_logbook_column("file_progres_url", "TEXT")?;
+        let added_foto_url = db.ensure_logbook_column("file_foto_url", "TEXT")?;
+        if added_progres_url || added_foto_url {
+            db.connection()?.execute(
+                "UPDATE monitoring_students SET last_full_sync_at = NULL",
+                [],
+            )?;
+        }
         Ok(db)
     }
 
@@ -120,6 +134,23 @@ impl CentralDb {
             )?;
         }
         Ok(())
+    }
+
+    fn ensure_logbook_column(&self, column: &str, sql_type: &str) -> Result<bool> {
+        let conn = self.connection()?;
+        let mut stmt = conn.prepare("PRAGMA table_info(monitoring_logbooks)")?;
+        let exists = stmt
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .iter()
+            .any(|name| name == column);
+        if !exists {
+            conn.execute(
+                &format!("ALTER TABLE monitoring_logbooks ADD COLUMN {column} {sql_type}"),
+                [],
+            )?;
+        }
+        Ok(!exists)
     }
 
     fn connection(&self) -> Result<Connection> {
@@ -201,18 +232,20 @@ impl CentralDb {
         nama: &str,
         tahun_akademik: &str,
         semester: &str,
+        account_index: usize,
     ) -> Result<()> {
         let conn = self.connection()?;
         let now = now_rfc3339();
         conn.execute(
-            "INSERT INTO monitoring_students(nrp, nama, tahun_akademik, semester, last_synced_at, sync_state, sync_error, updated_at)
-             VALUES (?1, ?2, ?3, ?4, NULL, 'pending', NULL, ?5)
+            "INSERT INTO monitoring_students(nrp, nama, tahun_akademik, semester, last_synced_at, sync_account_index, sync_state, sync_error, updated_at)
+             VALUES (?1, ?2, ?3, ?4, NULL, ?5, 'pending', NULL, ?6)
              ON CONFLICT(nrp) DO UPDATE SET
                  nama = excluded.nama,
                  tahun_akademik = excluded.tahun_akademik,
                  semester = excluded.semester,
+                 sync_account_index = excluded.sync_account_index,
                  updated_at = excluded.updated_at",
-            params![nrp, nama, tahun_akademik, semester, now],
+            params![nrp, nama, tahun_akademik, semester, account_index as i64, now],
         )?;
         Ok(())
     }
@@ -255,8 +288,8 @@ impl CentralDb {
                 "INSERT INTO monitoring_logbooks(
                      nrp, portal_id, dedup_key, minggu, tanggal, jam_mulai, jam_selesai,
                      kegiatan, mata_kuliah, sesuai_kuliah, has_file_progres, has_file_foto,
-                     tahun_akademik, semester, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                     file_progres_url, file_foto_url, tahun_akademik, semester, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
                  ON CONFLICT(nrp, dedup_key) DO UPDATE SET
                      portal_id = excluded.portal_id,
                      minggu = excluded.minggu,
@@ -268,6 +301,8 @@ impl CentralDb {
                      sesuai_kuliah = excluded.sesuai_kuliah,
                      has_file_progres = excluded.has_file_progres,
                      has_file_foto = excluded.has_file_foto,
+                     file_progres_url = excluded.file_progres_url,
+                     file_foto_url = excluded.file_foto_url,
                      tahun_akademik = excluded.tahun_akademik,
                      semester = excluded.semester,
                      updated_at = excluded.updated_at",
@@ -284,6 +319,8 @@ impl CentralDb {
                     entry.sesuai_kuliah as i64,
                     entry.has_file_progres as i64,
                     entry.has_file_foto as i64,
+                    entry.file_progres_url,
+                    entry.file_foto_url,
                     entry.tahun_akademik,
                     entry.semester,
                     now,
@@ -297,6 +334,33 @@ impl CentralDb {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn logbook_attachment(
+        &self,
+        nrp: &str,
+        logbook_id: i64,
+        kind: &str,
+    ) -> Result<Option<(String, usize)>> {
+        let column = match kind {
+            "buku-kp" => "file_progres_url",
+            "foto" => "file_foto_url",
+            _ => return Ok(None),
+        };
+        let conn = self.connection()?;
+        let sql = format!(
+            "SELECT l.{column}, s.sync_account_index
+             FROM monitoring_logbooks l
+             JOIN monitoring_students s ON s.nrp = l.nrp
+             WHERE l.nrp = ?1 AND l.id = ?2"
+        );
+        conn.query_row(&sql, params![nrp, logbook_id], |r| {
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))
+        })
+        .optional()?
+        .and_then(|(url, index)| Some((url?, index?)))
+        .map(|(url, index)| Ok((url, index.max(0) as usize)))
+        .transpose()
     }
 
     pub fn finalize_student_sync(
@@ -396,7 +460,10 @@ impl CentralDb {
 
             for (row_id, key) in existing_keys {
                 if !keep_keys.contains(key.as_str()) {
-                    tx.execute("DELETE FROM monitoring_logbooks WHERE id = ?1", params![row_id])?;
+                    tx.execute(
+                        "DELETE FROM monitoring_logbooks WHERE id = ?1",
+                        params![row_id],
+                    )?;
                 }
             }
         }
@@ -446,7 +513,11 @@ impl CentralDb {
         Ok(())
     }
 
-    pub fn read_meta(&self, default_year: &str, default_semester: &str) -> Result<MonitoringSyncMeta> {
+    pub fn read_meta(
+        &self,
+        default_year: &str,
+        default_semester: &str,
+    ) -> Result<MonitoringSyncMeta> {
         let conn = self.connection()?;
         let row = conn
             .query_row(
@@ -464,8 +535,8 @@ impl CentralDb {
                 },
             )
             .optional()?;
-        let (last_synced_at, academic_year, semester, partial, warnings_json) = row
-            .unwrap_or_else(|| {
+        let (last_synced_at, academic_year, semester, partial, warnings_json) =
+            row.unwrap_or_else(|| {
                 (
                     None,
                     default_year.to_string(),
@@ -487,11 +558,10 @@ impl CentralDb {
 
     pub fn get_health(&self) -> Result<HealthResponse> {
         let conn = self.connection()?;
-        let students: usize = conn.query_row(
-            "SELECT COUNT(*) FROM monitoring_students",
-            [],
-            |r| r.get::<_, i64>(0),
-        )? as usize;
+        let students: usize =
+            conn.query_row("SELECT COUNT(*) FROM monitoring_students", [], |r| {
+                r.get::<_, i64>(0)
+            })? as usize;
         let last_synced_at: Option<String> = conn
             .query_row(
                 "SELECT last_synced_at FROM monitoring_sync_meta WHERE id = 1",
@@ -604,7 +674,8 @@ impl CentralDb {
                 pinned: r.get::<_, i64>(3)? != 0,
             })
         })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
     }
 
     pub fn get_student_logbooks(

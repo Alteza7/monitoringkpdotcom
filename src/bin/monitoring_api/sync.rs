@@ -72,10 +72,21 @@ pub fn prepare_portal_row(
             let lower = v.to_ascii_lowercase();
             lower.contains("ya") || lower == "1"
         })
-        .unwrap_or_else(|| entry.mata_kuliah.as_deref().is_some_and(|m| !m.trim().is_empty()));
+        .unwrap_or_else(|| {
+            entry
+                .mata_kuliah
+                .as_deref()
+                .is_some_and(|m| !m.trim().is_empty())
+        });
     let mata_kuliah = entry.mata_kuliah.unwrap_or_default();
-    let has_file_progres = entry.file_progres.as_deref().is_some_and(|v| !v.trim().is_empty());
-    let has_file_foto = entry.file_foto.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let has_file_progres = entry
+        .file_progres
+        .as_deref()
+        .is_some_and(|v| !v.trim().is_empty());
+    let has_file_foto = entry
+        .file_foto
+        .as_deref()
+        .is_some_and(|v| !v.trim().is_empty());
     let portal_id = entry
         .portal_id
         .map(|v| v.trim().to_string())
@@ -100,6 +111,8 @@ pub fn prepare_portal_row(
         sesuai_kuliah,
         has_file_progres,
         has_file_foto,
+        file_progres_url: entry.file_progres,
+        file_foto_url: entry.file_foto,
         tahun_akademik: tahun.to_string(),
         semester: semester.to_string(),
     })
@@ -247,6 +260,7 @@ fn sync_single_account(
         &nama,
         &config.logbook_year,
         &config.logbook_semester,
+        account.index,
     ) {
         let msg = format!("Gagal menyimpan header NRP {nrp}: {err}");
         eprintln!("[SYNC] {msg}");
@@ -373,8 +387,12 @@ fn sync_single_account(
                 }
             }
 
-            if should_early_stop(week, highest_known_week, consecutive_empty, EARLY_STOP_EMPTY_WEEKS)
-            {
+            if should_early_stop(
+                week,
+                highest_known_week,
+                consecutive_empty,
+                EARLY_STOP_EMPTY_WEEKS,
+            ) {
                 println!(
                     "[SYNC] Early-stop NRP {nrp} di minggu {week} ({consecutive_empty} minggu kosong berturut-turut)"
                 );
@@ -407,7 +425,10 @@ fn sync_single_account(
         sync_error.as_deref(),
         mark_full_sync,
     ) {
-        let msg = format!("Gagal finalisasi sync PENS_ACCOUNT_{}: {err}", account.index);
+        let msg = format!(
+            "Gagal finalisasi sync PENS_ACCOUNT_{}: {err}",
+            account.index
+        );
         eprintln!("[SYNC] {msg}");
         account_warnings.push(msg);
         return AccountSyncOutcome {
@@ -477,7 +498,9 @@ pub fn run_sync_once(state: &AppState, force_full: bool) -> bool {
                 h.join().unwrap_or_else(|_| AccountSyncOutcome {
                     any_success: false,
                     partial: true,
-                    warnings: vec!["Thread sinkronisasi berhenti karena error internal.".to_string()],
+                    warnings: vec![
+                        "Thread sinkronisasi berhenti karena error internal.".to_string(),
+                    ],
                 })
             })
             .collect()

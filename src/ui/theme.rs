@@ -148,7 +148,7 @@ pub fn apply_theme(ctx: &egui::Context) {
     style.spacing.window_margin = Margin::same(14);
     style.spacing.interact_size = Vec2::new(40.0, 28.0);
     style.spacing.scroll = egui::style::ScrollStyle::solid();
-    style.spacing.scroll.bar_width = 6.0;
+    style.spacing.scroll.bar_width = 0.0;
     style.interaction.selectable_labels = false;
 
     ctx.set_style_of(egui::Theme::Dark, style.clone());

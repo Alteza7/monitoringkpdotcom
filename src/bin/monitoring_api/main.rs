@@ -70,13 +70,21 @@ fn load_config() -> ServerConfig {
     let args: Vec<String> = env::args().collect();
     if let Some(env_path) = parse_env_file_arg(&args) {
         if let Err(err) = dotenvy::from_path(&env_path) {
-            eprintln!("[WARN] Gagal memuat file env {}: {}", env_path.display(), err);
+            eprintln!(
+                "[WARN] Gagal memuat file env {}: {}",
+                env_path.display(),
+                err
+            );
         } else {
             println!("[ENV] Memuat konfigurasi dari {}", env_path.display());
         }
     } else if let Some(env_path) = auto_detect_env_file() {
         if let Err(err) = dotenvy::from_path(&env_path) {
-            eprintln!("[WARN] Gagal memuat file env {}: {}", env_path.display(), err);
+            eprintln!(
+                "[WARN] Gagal memuat file env {}: {}",
+                env_path.display(),
+                err
+            );
         } else {
             println!("[ENV] Memuat konfigurasi dari {}", env_path.display());
         }
@@ -240,7 +248,12 @@ mod tests {
         (state, path)
     }
 
-    fn sample_row(portal_id: &str, minggu: u32, tanggal: &str, kegiatan: &str) -> PreparedLogbookRow {
+    fn sample_row(
+        portal_id: &str,
+        minggu: u32,
+        tanggal: &str,
+        kegiatan: &str,
+    ) -> PreparedLogbookRow {
         PreparedLogbookRow {
             portal_id: Some(portal_id.to_string()),
             dedup_key: format!("portal:{portal_id}"),
@@ -253,6 +266,10 @@ mod tests {
             sesuai_kuliah: true,
             has_file_progres: true,
             has_file_foto: false,
+            file_progres_url: Some(
+                "https://online.mis.pens.ac.id/lihat_file_progres.php?nokplogbook=1".to_string(),
+            ),
+            file_foto_url: None,
             tahun_akademik: "2026".to_string(),
             semester: "2".to_string(),
         }
@@ -261,13 +278,25 @@ mod tests {
     #[test]
     fn loads_numbered_accounts_sorted_and_warns_on_incomplete() {
         let vars = vec![
-            ("PENS_ACCOUNT_10_EMAIL".to_string(), "ten@pens.ac.id".to_string()),
+            (
+                "PENS_ACCOUNT_10_EMAIL".to_string(),
+                "ten@pens.ac.id".to_string(),
+            ),
             ("PENS_ACCOUNT_10_PASSWORD".to_string(), "pw10".to_string()),
-            ("PENS_ACCOUNT_2_EMAIL".to_string(), "two@pens.ac.id".to_string()),
+            (
+                "PENS_ACCOUNT_2_EMAIL".to_string(),
+                "two@pens.ac.id".to_string(),
+            ),
             ("PENS_ACCOUNT_2_PASSWORD".to_string(), "pw2".to_string()),
-            ("PENS_ACCOUNT_1_EMAIL".to_string(), "one@pens.ac.id".to_string()),
+            (
+                "PENS_ACCOUNT_1_EMAIL".to_string(),
+                "one@pens.ac.id".to_string(),
+            ),
             ("PENS_ACCOUNT_1_PASSWORD".to_string(), "pw1".to_string()),
-            ("PENS_ACCOUNT_3_EMAIL".to_string(), "only-email@pens.ac.id".to_string()),
+            (
+                "PENS_ACCOUNT_3_EMAIL".to_string(),
+                "only-email@pens.ac.id".to_string(),
+            ),
         ];
         let (accounts, warnings) = load_sync_accounts_from_iter(vars);
         assert_eq!(
@@ -309,12 +338,19 @@ mod tests {
             )
             .unwrap();
 
-        let req = parse_http_request(b"GET /api/v1/monitoring/overview HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        let req = parse_http_request(
+            b"GET /api/v1/monitoring/overview HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .unwrap();
         let resp = handle_request(&state, &req);
         assert_eq!(resp.status, 200);
         let overview: MonitoringOverviewResponse = serde_json::from_slice(&resp.body).unwrap();
         assert_eq!(
-            overview.students.iter().map(|s| s.nrp.as_str()).collect::<Vec<_>>(),
+            overview
+                .students
+                .iter()
+                .map(|s| s.nrp.as_str())
+                .collect::<Vec<_>>(),
             vec!["3224600033", "3224600043"]
         );
         assert_eq!(overview.recent_logbooks[0].nrp, "3224600033");
@@ -387,10 +423,14 @@ mod tests {
         .unwrap();
         assert_eq!(handle_request(&state, &req_404).status, 404);
 
-        let req_post = parse_http_request(
-            b"POST /api/v1/monitoring/overview HTTP/1.1\r\n\r\n",
+        let req_invalid_attachment = parse_http_request(
+            b"GET /api/v1/monitoring/students/3224600033/logbooks/1/attachments?kind=unknown HTTP/1.1\r\n\r\n",
         )
         .unwrap();
+        assert_eq!(handle_request(&state, &req_invalid_attachment).status, 400);
+
+        let req_post =
+            parse_http_request(b"POST /api/v1/monitoring/overview HTTP/1.1\r\n\r\n").unwrap();
         assert_eq!(handle_request(&state, &req_post).status, 405);
 
         let _ = std::fs::remove_file(path);
@@ -424,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn prepare_portal_row_hides_raw_file_urls_as_booleans() {
+    fn prepare_portal_row_keeps_file_urls_for_viewer() {
         let entry = PortalLogbookEntry {
             portal_id: Some("12345".to_string()),
             tanggal: Some("28-DEC-26".to_string()),
@@ -432,16 +472,70 @@ mod tests {
             jam_selesai: Some("17:00".to_string()),
             kegiatan: Some("Uji coba".to_string()),
             mata_kuliah: Some("Basis Data".to_string()),
-            file_progres: Some("https://online.mis.pens.ac.id/lihat_file_progres.php?nokplogbook=12345".to_string()),
-            file_foto: None,
+            file_progres: Some(
+                "https://online.mis.pens.ac.id/lihat_file_progres.php?nokplogbook=12345"
+                    .to_string(),
+            ),
+            file_foto: Some(
+                "https://online.mis.pens.ac.id/lihat_file_foto.php?nokplogbook=12345".to_string(),
+            ),
             ..Default::default()
         };
         let row = prepare_portal_row(entry, 1, "2026", "2").unwrap();
         assert_eq!(row.tanggal, "2026-12-28");
         assert_eq!(row.jam_mulai, "08:00");
         assert!(row.has_file_progres);
-        assert!(!row.has_file_foto);
+        assert!(row.has_file_foto);
+        assert_eq!(
+            row.file_progres_url.as_deref(),
+            Some("https://online.mis.pens.ac.id/lihat_file_progres.php?nokplogbook=12345")
+        );
+        assert_eq!(
+            row.file_foto_url.as_deref(),
+            Some("https://online.mis.pens.ac.id/lihat_file_foto.php?nokplogbook=12345")
+        );
         assert_eq!(row.dedup_key, "portal:12345");
+    }
+
+    #[test]
+    fn legacy_logbook_schema_schedules_full_attachment_sync() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("monitoring_api_legacy_test_{nanos}.sqlite3"));
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE monitoring_students (
+                 nrp TEXT PRIMARY KEY, nama TEXT NOT NULL, tahun_akademik TEXT, semester TEXT,
+                 last_synced_at TEXT, last_full_sync_at TEXT, sync_state TEXT NOT NULL,
+                 sync_error TEXT, updated_at TEXT NOT NULL
+             );
+             INSERT INTO monitoring_students
+                 (nrp, nama, tahun_akademik, semester, last_full_sync_at, sync_state, updated_at)
+             VALUES ('3224600033', 'Mahasiswa Satu', '2026', '2',
+                     '2026-12-30T00:00:00Z', 'synced', '2026-12-30T00:00:00Z');
+             CREATE TABLE monitoring_logbooks (
+                 id INTEGER PRIMARY KEY, nrp TEXT NOT NULL, portal_id TEXT, dedup_key TEXT NOT NULL,
+                 minggu INTEGER NOT NULL, tanggal TEXT NOT NULL, jam_mulai TEXT NOT NULL,
+                 jam_selesai TEXT NOT NULL, kegiatan TEXT NOT NULL, mata_kuliah TEXT NOT NULL DEFAULT '',
+                 sesuai_kuliah INTEGER NOT NULL DEFAULT 0, has_file_progres INTEGER NOT NULL DEFAULT 0,
+                 has_file_foto INTEGER NOT NULL DEFAULT 0, tahun_akademik TEXT NOT NULL,
+                 semester TEXT NOT NULL, updated_at TEXT NOT NULL
+             );
+             INSERT INTO monitoring_logbooks
+                 (id, nrp, dedup_key, minggu, tanggal, jam_mulai, jam_selesai, kegiatan, tahun_akademik, semester, updated_at)
+             VALUES (1, '3224600033', 'portal:old', 1, '2026-12-28', '08:00', '17:00',
+                     'Kegiatan lama', '2026', '2', '2026-12-30T00:00:00Z');",
+        )
+        .unwrap();
+        drop(conn);
+
+        let db = CentralDb::open(&path).unwrap();
+        let (_, full_sync_at) = db.student_sync_cursor("3224600033", "2026", "2").unwrap();
+        assert!(full_sync_at.is_none());
+
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
@@ -483,7 +577,7 @@ mod tests {
         let (state, path) = temp_state();
         state
             .db
-            .ensure_student_header("3224600033", "Mahasiswa Satu", "2026", "2")
+            .ensure_student_header("3224600033", "Mahasiswa Satu", "2026", "2", 1)
             .unwrap();
         assert_eq!(
             state
@@ -504,6 +598,16 @@ mod tests {
                 &[sample_row("w1a", 1, "2026-12-28", "Minggu 1")],
             )
             .unwrap();
+        assert_eq!(
+            state
+                .db
+                .logbook_attachment("3224600033", 1, "buku-kp")
+                .unwrap(),
+            Some((
+                "https://online.mis.pens.ac.id/lihat_file_progres.php?nokplogbook=1".to_string(),
+                1
+            ))
+        );
         state
             .db
             .upsert_student_week(

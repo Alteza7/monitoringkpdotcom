@@ -1,5 +1,6 @@
 use crate::core::monitoring_types::{
-    ApiErrorResponse, MonitoringOverviewResponse, MonitoringStudentLogbooksResponse,
+    ApiErrorResponse, MonitoringAttachmentKind, MonitoringOverviewResponse,
+    MonitoringStudentLogbooksResponse,
 };
 use reqwest::{Client, StatusCode, Url};
 use std::time::Duration;
@@ -11,15 +12,19 @@ pub enum FetchOutcome<T> {
     NotModified,
 }
 
+pub struct MonitoringAttachment {
+    pub content_type: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
 /// Membaca alamat publik Monitoring API (bukan kredensial rahasia).
 pub fn configured_base_url() -> String {
     std::env::var("MONITORING_API_URL")
         .ok()
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| {
-            Url::parse(s).is_ok_and(|u| {
-                matches!(u.scheme(), "http" | "https") && u.host_str().is_some()
-            })
+            Url::parse(s)
+                .is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some())
         })
         .unwrap_or_else(|| DEFAULT_API_BASE_URL.to_string())
 }
@@ -133,6 +138,52 @@ pub async fn fetch_student_logbooks(
     if !status.is_success() {
         return Err(parse_error_message(status, &body));
     }
-    serde_json::from_str(&body)
-        .map_err(|err| format!("Format respons logbook tidak sesuai: {err}"))
+    serde_json::from_str(&body).map_err(|err| format!("Format respons logbook tidak sesuai: {err}"))
+}
+
+pub async fn fetch_logbook_attachment(
+    base_url: &str,
+    nrp: &str,
+    logbook_id: i64,
+    kind: MonitoringAttachmentKind,
+) -> Result<MonitoringAttachment, String> {
+    if nrp.trim().is_empty() || !nrp.bytes().all(|b| b.is_ascii_alphanumeric()) || logbook_id <= 0 {
+        return Err("Parameter lampiran logbook tidak valid.".to_string());
+    }
+    let kind = match kind {
+        MonitoringAttachmentKind::BukuKp => "buku-kp",
+        MonitoringAttachmentKind::Foto => "foto",
+    };
+    let mut url = Url::parse(&format!(
+        "{base_url}/api/v1/monitoring/students/{nrp}/logbooks/{logbook_id}/attachments"
+    ))
+    .map_err(|err| format!("URL endpoint lampiran tidak valid: {err}"))?;
+    url.query_pairs_mut().append_pair("kind", kind);
+    let client = build_client()?;
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|err| format_network_error(base_url, err))?;
+    let status = resp.status();
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|err| format!("Gagal membaca lampiran logbook: {err}"))?
+        .to_vec();
+    if !status.is_success() {
+        return Err(parse_error_message(
+            status,
+            std::str::from_utf8(&bytes).unwrap_or(""),
+        ));
+    }
+    Ok(MonitoringAttachment {
+        content_type,
+        bytes,
+    })
 }
