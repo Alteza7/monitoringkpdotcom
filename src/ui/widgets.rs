@@ -207,30 +207,31 @@ pub fn kalender(ui: &mut egui::Ui, tgl: &mut Tanggal, buka: &mut bool) {
 }
 
 pub fn pop(ui: &mut egui::Ui, urutan: usize, umur: Option<f32>, isi: impl FnOnce(&mut egui::Ui)) {
+    const DURASI: f32 = 0.26;
+    const JEDA_PER_ELEMEN: f32 = 0.035;
     let t = umur.map_or(1.0, |u| {
-        ((u - urutan.min(8) as f32 * 0.06) / 0.7).clamp(0.0, 1.0)
+        ((u - urutan.min(8) as f32 * JEDA_PER_ELEMEN) / DURASI).clamp(0.0, 1.0)
     });
-    let e = if t >= 1.0 {
-        1.0
-    } else {
-        1.0 - (-8.0 * t).exp() * (14.0 * t).cos()
-    };
-    let skala = 0.82 + 0.18 * e;
+    let e = 1.0 - (1.0 - t).powi(3);
+    let skala = 0.96 + 0.04 * e;
 
     let id = ui.id().with(("pop", urutan));
     let pusat = ui
         .data(|d| d.get_temp::<egui::Rect>(id))
         .map_or(ui.cursor().min, |r| r.center());
-    let geser = pusat.to_vec2() * (1.0 - skala) + egui::vec2(0.0, (1.0 - e) * 36.0);
+    let geser = pusat.to_vec2() * (1.0 - skala) + egui::vec2(0.0, (1.0 - e) * 12.0);
 
-    // Transformasi hanya dipakai selama animasi; setelah selesai digambar biasa
     let hasil = if t >= 1.0 {
         ui.scope(isi)
     } else {
         ui.with_visual_transform(egui::emath::TSTransform::new(geser, skala), |ui| {
-            ui.multiply_opacity((t * 4.0).min(1.0));
+            ui.multiply_opacity(e);
             isi(ui);
         })
     };
     ui.data_mut(|d| d.insert_temp(id, hasil.response.rect));
+    if t < 1.0 {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(16));
+    }
 }

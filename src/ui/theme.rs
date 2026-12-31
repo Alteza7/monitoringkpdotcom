@@ -437,7 +437,7 @@ pub fn paint_fade(ctx: &egui::Context) {
     let eased = t * t * (3.0 - 2.0 * t);
     ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id))
         .rect_filled(ctx.content_rect(), 0, old.gamma_multiply(1.0 - eased));
-    ctx.request_repaint();
+    ctx.request_repaint_after(std::time::Duration::from_millis(16));
 }
 
 /// Windows kadang baru menggambar ulang title bar jika temanya benar-benar berubah,
@@ -461,7 +461,6 @@ const ZOOM_MAKS: f32 = 2.2;
 pub struct Zoom {
     target: f32,
     nilai: f32,
-    laju: f32,
     tersimpan: f32,
     diubah: f64,
 }
@@ -476,7 +475,6 @@ impl Zoom {
         Self {
             target,
             nilai: 0.0,
-            laju: 0.0,
             tersimpan: target,
             diubah: -10.0,
         }
@@ -520,13 +518,12 @@ impl Zoom {
         if self.nilai == 0.0 {
             self.nilai = tujuan;
         }
-        self.laju += ((tujuan - self.nilai) * 240.0 - self.laju * 22.0) * dt;
-        self.nilai += self.laju * dt;
-        if (tujuan - self.nilai).abs() < 0.002 && self.laju.abs() < 0.02 {
+        let response = 1.0 - (-14.0 * dt).exp();
+        self.nilai += (tujuan - self.nilai) * response;
+        if (tujuan - self.nilai).abs() < 0.002 {
             self.nilai = tujuan;
-            self.laju = 0.0;
         } else {
-            ctx.request_repaint();
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
         let pakai = if self.nilai == tujuan {
             tujuan
@@ -540,7 +537,7 @@ impl Zoom {
         let umur = (now - self.diubah) as f32;
         if umur < 1.2 {
             self.label(ctx, maks, ((1.2 - umur) / 0.3).min(1.0));
-            ctx.request_repaint();
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
         } else if self.target != self.tersimpan {
             let _ = std::fs::create_dir_all("data")
                 .and_then(|_| std::fs::write(ZOOM_FILE, self.target.to_string()));

@@ -147,37 +147,13 @@ fn account_button(ui: &mut egui::Ui, idx: usize, email: &str, enabled: bool) -> 
     let hovered = enabled && resp.hovered();
     let down = enabled && resp.is_pointer_button_down_on();
 
-    let spring_id = ui.id().with(("acc_spring", idx));
-    let (mut scale, mut vel): (f32, f32) = ui.data(|d| d.get_temp(spring_id)).unwrap_or((1.0, 0.0));
-    let target_scale = if down {
-        0.94
-    } else if hovered {
-        1.035
-    } else {
-        1.0
-    };
-    if resp.clicked() {
-        vel += 4.5;
-    }
-
-    let dt = ui.input(|i| i.stable_dt).min(1.0 / 30.0);
-    vel += ((target_scale - scale) * 380.0 - vel * 16.0) * dt;
-    scale += vel * dt;
-    if (target_scale - scale).abs() > 0.0005 || vel.abs() > 0.005 {
-        ui.ctx().request_repaint();
-    } else {
-        scale = target_scale;
-        vel = 0.0;
-    }
-    ui.data_mut(|d| d.insert_temp(spring_id, (scale, vel)));
-
+    let id = resp.id.with(("account", idx));
     let hover_t = ui
         .ctx()
-        .animate_bool_with_time(resp.id.with("hov"), hovered, 0.14);
-    let down_t = ui
-        .ctx()
-        .animate_bool_with_time(resp.id.with("dn"), down, 0.08);
-    let lift_y = -2.0 * hover_t + 3.0 * down_t;
+        .animate_bool_with_time(id.with("hov"), hovered, 0.14);
+    let down_t = ui.ctx().animate_bool_with_time(id.with("dn"), down, 0.08);
+    let scale = 1.0 + 0.02 * hover_t - 0.035 * down_t;
+    let lift_y = -1.5 * hover_t + 2.0 * down_t;
 
     let draw_rect = egui::Rect::from_center_size(
         slot_rect.center() + Vec2::new(0.0, lift_y),
@@ -225,14 +201,15 @@ fn account_button(ui: &mut egui::Ui, idx: usize, email: &str, enabled: bool) -> 
 pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm, busy: bool) -> Option<LoginAction> {
     let mut result = None;
     let now = ui.input(|i| i.time);
-    let umur = Some((now - *form.muncul.get_or_insert(now)) as f32).filter(|u| *u < 1.2);
+    let umur = Some((now - *form.muncul.get_or_insert(now)) as f32).filter(|u| *u < 0.6);
     let mode_umur = form
         .mode_muncul
         .map(|start| (now - start) as f32)
-        .filter(|u| *u < 1.2);
+        .filter(|u| *u < 0.6);
     let section_umur = mode_umur.or(umur);
     if umur.is_some() || mode_umur.is_some() {
-        ui.ctx().request_repaint();
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(16));
     }
 
     let frame = egui::Frame::new().fill(theme::bg());
@@ -242,12 +219,8 @@ pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm, busy: bool) -> Opti
         ui.vertical_centered(|ui| {
             ui.set_max_width(340.0);
             pop(ui, 0, umur, |ui| {
-                let t = ui.input(|i| i.time) as f32;
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(80.0, 80.0), Sense::hover());
-                let badge = egui::Rect::from_center_size(
-                    rect.center() + Vec2::new(0.0, (t * 2.5).sin() * 5.0),
-                    Vec2::splat(60.0),
-                );
+                let badge = egui::Rect::from_center_size(rect.center(), Vec2::splat(60.0));
                 ui.painter().rect_filled(badge, 16, theme::text());
                 ui.painter().text(
                     badge.center(),
@@ -256,10 +229,6 @@ pub fn login_screen(ui: &mut egui::Ui, form: &mut LoginForm, busy: bool) -> Opti
                     FontId::proportional(24.0),
                     theme::bg(),
                 );
-                if ui.input(|i| i.focused) {
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(33));
-                }
             });
             pop(ui, 1, umur, |ui| {
                 ui.label(RichText::new("Halo! Masuk dulu yuk").size(22.0).strong());

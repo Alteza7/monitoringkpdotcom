@@ -386,9 +386,10 @@ impl eframe::App for App {
             self.tampilan = Some(kunci);
             self.muncul = now;
         }
-        self.umur = Some((now - self.muncul) as f32).filter(|u| *u < 1.2);
+        self.umur = Some((now - self.muncul) as f32).filter(|u| *u < 0.6);
         if self.umur.is_some() {
-            ui.ctx().request_repaint();
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
         }
 
         let central_frame = egui::Frame::new()
