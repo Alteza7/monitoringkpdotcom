@@ -1,0 +1,26 @@
+{
+    "mahasiswa": [
+        {
+            "nama": "Moch. Rassya Ahyari Fadhil",
+            "nrp": "3224600033",
+            "pembimbing_pens": "Fernando Ardilla, S.ST, MT., Ph.D",
+            "pembimbing_perusahaan": "Muhammad Farizqo, S.Kom (Manajer Produksi)",
+            "tempat_kp": "PT. Evolusi Teknologi Indonesia",
+            "tanggal_mulai": "2026-12-28",
+            "tanggal_selesai": "2027-06-11",
+            "tahun_ajaran": "2026/2027",
+            "semester": "Genap"
+        },
+        {
+            "nama": "Aufa Muzaki Dipo Alam",
+            "nrp": "3224600043",
+            "pembimbing_pens": "Fernando Ardilla, S.ST, MT., Ph.D",
+            "pembimbing_perusahaan": "Muhammad Farizqo, S.Kom (Manajer Produksi)",
+            "tempat_kp": "PT. Evolusi Teknologi Indonesia",
+            "tanggal_mulai": "2026-12-28",
+            "tanggal_selesai": "2027-06-11",
+            "tahun_ajaran": "2026/2027",
+            "semester": "Genap"
+        }
+    ]
+}
